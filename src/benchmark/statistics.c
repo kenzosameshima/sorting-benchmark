@@ -63,6 +63,7 @@ void reset_algorithm_result(AlgorithmResult *result) {
   result->movements = 0;
   result->runs = 0;
   result->skipped = 0;
+  result->invalid = 0;
 }
 
 int initialize_algorithm_results(AlgorithmResult results[],

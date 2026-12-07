@@ -224,6 +224,26 @@ static int test_csv_writer_module(void) {
   return 1;
 }
 
+static const SortAlgorithm *find_sort_algorithm(const char *name);
+
+static int test_summary_reports_invalid_sort(void) {
+  AlgorithmResult result = {.skipped = 1, .invalid = 1};
+  char line[512] = "";
+  FILE *file = tmpfile();
+
+  if (!file) {
+    return 0;
+  }
+
+  write_summary_row(file, find_sort_algorithm("quick"), &result, 10, 42U, "random", "now");
+  rewind(file);
+  if (!fgets(line, sizeof(line), file)) {
+    line[0] = '\0';
+  }
+  fclose(file);
+
+  return strstr(line, ",0,\"INVALID\",NA,") != NULL;
+}
 
 /*
  * Golden counters: comparisons/swaps/movements are deterministic functions of
@@ -459,6 +479,11 @@ int main(void) {
 
   if (!test_csv_writer_module()) {
     fprintf(stderr, "Failure: csv_writer module.\n");
+    failures++;
+  }
+
+  if (!test_summary_reports_invalid_sort()) {
+    fprintf(stderr, "Failure: summary status for an invalid sort.\n");
     failures++;
   }
 
