@@ -141,9 +141,10 @@ add_custom_target(format
   COMMENT "clang-format (needs clang-format on PATH)")
 # Without -Iinclude cppcheck misses the project's types and reports every
 # #include as missing; system headers are not needed for its analysis.
+# --inline-suppr honours "// cppcheck-suppress <id>" comments, each with its reason.
 add_custom_target(lint
   COMMAND cppcheck --enable=all --std=c17 -Iinclude --suppress=missingIncludeSystem
-          --suppress=checkersReport --error-exitcode=1 --quiet src/ tests/
+          --suppress=checkersReport --inline-suppr --error-exitcode=1 --quiet src/ tests/
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "cppcheck (needs cppcheck on PATH)")
 
