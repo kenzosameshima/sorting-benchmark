@@ -270,6 +270,8 @@ Notes:
 
 - When an expensive run is intentionally skipped, status is `SKIPPED` and metric
   fields are written as `NA`.
+- When a sort fails validation, status is `INVALID` in both files, also with `NA`
+  metric fields.
 - Quadratic algorithms are skipped for very large inputs when above the
   configured threshold.
 - For a given size and repetition, every algorithm receives a copy of the same

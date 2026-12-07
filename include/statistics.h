@@ -18,6 +18,7 @@ typedef struct {
   uint64_t movements;
   int runs;
   int skipped;
+  int invalid;
 } AlgorithmResult;
 
 TimeStats calculate_time_stats(const double times[], int count);

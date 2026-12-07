@@ -189,7 +189,7 @@ void write_summary_row(FILE *file,
 
   if (result->skipped || result->runs == 0) {
     fprintf(file, ",0,");
-    write_csv_field(file, "SKIPPED");
+    write_csv_field(file, result->invalid ? "INVALID" : "SKIPPED");
     fprintf(file, ",NA,NA,NA,NA,NA,NA,NA,NA\n");
     return;
   }

@@ -182,6 +182,7 @@ static int run_size(const BenchmarkConfig *config,
                 n,
                 rep + 1);
         results[a].skipped = 1;
+        results[a].invalid = 1;
         ok = 0;
         write_skipped_run_row(files->runs,
                               &algorithms[a],
