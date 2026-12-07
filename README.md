@@ -3,7 +3,7 @@
 Benchmark project for comparing sorting algorithms using execution time and operation
 counters with reproducible input generation. The benchmark is written in C, with
 a small C++ part for the standard-library baselines; Python is used only for offline
-reporting and analysis.
+reporting.
 
 ## Features
 
@@ -36,7 +36,6 @@ reporting and analysis.
 - tests/test_report.py: tests for the report tooling (Python)
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
-- scripts/analyze_results.py: legacy matplotlib plots (see the note below)
 - CMakeLists.txt, CMakePresets.json: primary build system (the Makefile still works)
 - .github/workflows/ci.yml: CI on Ubuntu and Windows
 - results/: generated CSV output of a direct `./benchmark` run
@@ -294,52 +293,6 @@ original array.
 
 Prefer the interactive report (`scripts/build_report.py`, see above): it needs no
 dependencies, keeps datasets and sizes separate, and shows confidence intervals.
-
-The matplotlib script below is kept for quick static plots. Note that it averages
-`time_mean` across datasets (and, for the dataset plot, across sizes), which mixes
-very different behaviours (for example insertion sort on sorted vs reversed input),
-so read its plots with care.
-
-Install dependencies (recommended: use a virtual environment).
-
-Linux/WSL (recommended):
-
-```bash
-# create and activate a venv in the project (or use a system venv in your WSL home)
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-Alternatively, install Debian-packaged Python dependencies system-wide:
-
-```bash
-sudo apt update
-sudo apt install python3-pandas python3-matplotlib
-```
-
-Run the benchmark:
-
-```bash
-./benchmark --seed 42 --repetitions 5 --sizes 1000,10000,100000 --dataset all
-```
-
-Generate plots (runs inside the activated venv):
-
-```bash
-python scripts/analyze_results.py --input results/summary.csv --output plots
-```
-
-Generated plots:
-
-```text
-plots/runtime_by_size.png
-plots/runtime_by_dataset.png
-plots/comparisons_by_size.png
-```
-
-Note: Python is used only for offline analysis; benchmark execution remains implemented in C.
 
 ## Experimental Environment
 

@@ -97,7 +97,7 @@ Avoid unnecessary macros; prefer `const int` or `enum` where possible.
 Keep functions short and focused:
 
 - `swap()`: only swaps values.
-- `copy_images()`: only copies values.
+- `is_sorted_by_size()`: only checks the order.
 - Wrappers (`quick_sort_wrapper`, `merge_sort_wrapper`): handle extra
   allocation or limits.
 

@@ -38,29 +38,25 @@ static int is_stable_for_equal_sizes(const Image images[], int count) {
 static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   Metrics metrics;
   Image *images = NULL;
-  Image *original = NULL;
   Image *temp = NULL;
   int ok;
 
   if (test_case->count > 0) {
     images = malloc((size_t)test_case->count * sizeof(Image));
-    original = malloc((size_t)test_case->count * sizeof(Image));
     temp = malloc((size_t)test_case->count * sizeof(Image));
-    if (!images || !original || !temp) {
+    if (!images || !temp) {
       fprintf(stderr, "Failed to allocate test case.\n");
       free(images);
-      free(original);
       free(temp);
       return 0;
     }
 
     fill_images(images, test_case->values, test_case->count);
-    copy_images(original, images, test_case->count);
   }
 
   sorter->sort(images, test_case->count, temp, &metrics);
   ok = is_sorted_by_size(images, test_case->count) &&
-       has_same_items(original, images, test_case->count);
+       has_valid_id_permutation(images, test_case->count);
 
   if (sorter->is_stable && ok) {
     ok = is_stable_for_equal_sizes(images, test_case->count);
@@ -71,7 +67,6 @@ static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   }
 
   free(images);
-  free(original);
   free(temp);
   return ok;
 }
@@ -81,16 +76,14 @@ static int run_random_case(const SortAlgorithm *sorter) {
   Rng rng;
   const int count = 128;
   Image images[128];
-  Image original[128];
   Image temp[128];
   int ok;
 
   rng_seed(&rng, 12345U);
   generate_random_images(images, count, &rng);
-  copy_images(original, images, count);
 
   sorter->sort(images, count, temp, &metrics);
-  ok = is_sorted_by_size(images, count) && has_same_items(original, images, count);
+  ok = is_sorted_by_size(images, count) && has_valid_id_permutation(images, count);
 
   if (!ok) {
     fprintf(stderr, "Failure: %s in 'random'.\n", sorter->name);
