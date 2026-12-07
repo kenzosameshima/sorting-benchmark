@@ -28,8 +28,6 @@ Thumbs.db
 
 # Project-specific generated outputs
 results/*.csv
-plots/*.png
-!plots/.gitkeep
 /runs/
 /report/
 /report.html
