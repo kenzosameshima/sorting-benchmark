@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -144,6 +145,27 @@ static int test_dataset_parse(void) {
          parse_dataset_type("wide_range", &type) && type == DATASET_WIDE_RANGE &&
          parse_dataset_type("all", &type) && type == DATASET_ALL &&
          !parse_dataset_type("missing", &type);
+}
+
+/* Intervals wider than INT_MAX used to overflow int while computing their size. */
+static int test_rng_range_wide_intervals(void) {
+  Rng rng;
+  int negative = 0;
+  int positive = 0;
+  int out_of_range = 0;
+
+  rng_seed(&rng, 42U);
+  for (int i = 0; i < 64; i++) {
+    int full = rng_range(&rng, INT_MIN, INT_MAX);
+    int wide = rng_range(&rng, -10, INT_MAX);
+
+    negative += full < 0;
+    positive += full > 0;
+    out_of_range += wide < -10;
+  }
+
+  return negative > 0 && positive > 0 && out_of_range == 0 &&
+         rng_range(&rng, INT_MAX, INT_MAX) == INT_MAX;
 }
 
 static int test_dataset_export(void) {
@@ -617,6 +639,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_dataset_parse()) {
     fprintf(stderr, "Failure: dataset parsing.\n");
+    failures++;
+  }
+
+  if (!test_rng_range_wide_intervals()) {
+    fprintf(stderr, "Failure: rng_range on intervals wider than INT_MAX.\n");
     failures++;
   }
 
