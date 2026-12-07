@@ -18,10 +18,11 @@ HEADER = ["algorithm", "size", "rep", "seed", "dataset_type", "timestamp", "comp
           "status", "time", "comparisons", "swaps", "movements"]
 
 
-def write_run(directory: Path, rows: list[dict], label: str = "run", info: dict | None = None) -> Path:
+def write_run(directory: Path, rows: list[dict], label: str = "run", info: dict | None = None,
+              header: list[str] = HEADER) -> Path:
     (directory / "results").mkdir(parents=True, exist_ok=True)
     with (directory / "results" / "results.csv").open("w", newline="", encoding="utf-8") as handle:
-        writer = csv.DictWriter(handle, fieldnames=HEADER)
+        writer = csv.DictWriter(handle, fieldnames=header)
         writer.writeheader()
         for row in rows:
             writer.writerow({"seed": 42, "timestamp": "t", "compiler": "gcc", "flags": "-O2", "status": "OK", **row})
@@ -105,6 +106,19 @@ class ReportTests(unittest.TestCase):
         a = write_run(self.tmp / "a", rows(0), "a")
         b = write_run(self.tmp / "b", rows(7), "b")
         self.assertEqual(self.payload(a, b)["counter_checks"][0]["mismatches"], 0)
+
+    def test_library_baseline_column_marks_any_algorithm(self) -> None:
+        def rows(shift: int) -> list[dict]:
+            return [{"algorithm": algorithm, "size": 100, "rep": rep, "dataset_type": "random",
+                     "time": "0.001", "comparisons": 500 + shift, "swaps": 0, "movements": 0,
+                     "library_baseline": flag}
+                    for algorithm, flag in (("new_lib_sort", 1), ("quick", 0)) for rep in range(1, 7)]
+        header = HEADER + ["library_baseline"]
+        a = write_run(self.tmp / "a", rows(0), "a", header=header)
+        b = write_run(self.tmp / "b", rows(7), "b", header=header)
+        check = self.payload(a, b)["counter_checks"][0]
+        self.assertEqual(check["compared"], 6)  # only quick's six repetitions
+        self.assertEqual(check["mismatches"], 6)
 
     def test_invalid_rows_are_excluded_and_counted(self) -> None:
         rows = make_rows()

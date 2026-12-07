@@ -45,6 +45,16 @@ class BenchmarkCliTest(unittest.TestCase):
         )
         self.assertEqual({row["repetitions"] for row in summary}, {"2"})
 
+    def test_results_mark_library_baselines(self):
+        self.run_benchmark("--sizes", "10")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            flags = {row["algorithm"]: row["library_baseline"] for row in csv.DictReader(file)}
+
+        self.assertEqual(flags["qsort"], "1")
+        self.assertEqual(flags["std_stable_sort"], "1")
+        self.assertEqual(flags["quick"], "0")
+
     def test_unwritable_results_exit_nonzero(self):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
 
