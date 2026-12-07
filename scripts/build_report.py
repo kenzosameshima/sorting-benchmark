@@ -35,7 +35,7 @@ LIBRARY_BASELINES = {"qsort", "std_sort", "std_stable_sort"}
 DATASET_ORDER = ["random", "sorted", "reversed", "nearly_sorted", "few_unique", "organ_pipe", "sawtooth", "zipf", "wide_range"]
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
-FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which warm-up bias is flagged
+FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
 MIN_REPS_WARN = 10
 
 

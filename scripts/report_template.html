@@ -129,7 +129,7 @@ summary { cursor: pointer; font-weight: 600; }
       <li><b>Paired ratios.</b> Every algorithm sorts a copy of the same dataset in each repetition, so ratios against the baseline are computed per repetition.</li>
       <li><b>Counters are deterministic.</b> With the same seed they must be identical on every OS and compiler; any difference is a bug, not noise.</li>
       <li><b>Cross-OS time ratios</b> also mix compiler and libc differences unless both runs use the same compiler. WSL2 runs inside a VM.</li>
-      <li><b>Quality flags.</b> <i>noisy</i>: CV above the threshold; <i>cold start</i>: first repetition much slower than the rest (no warm-up in the benchmark);
+      <li><b>Quality flags.</b> <i>noisy</i>: CV above the threshold; <i>cold start</i>: first repetition much slower than the rest (despite the untimed warm-up pass);
         <i>few reps</i>: too few repetitions for a reliable CI.</li>
     </ul>
   </details>

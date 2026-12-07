@@ -139,6 +139,18 @@ static int run_size(const BenchmarkConfig *config,
       ok &= write_dataset_csv(config->dump_dir, dataset_name, n, base_dataset);
     }
 
+    /* Untimed warm-up on the first input, so repetition 1 does not run cold. */
+    if (rep == 0) {
+      for (int a = 0; a < algorithm_count; a++) {
+        Metrics discarded;
+
+        if (!results[a].skipped) {
+          memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
+          algorithms[a].sort(work_array, n, temp_buffer, &discarded);
+        }
+      }
+    }
+
     for (int a = 0; a < algorithm_count; a++) {
       Metrics metrics;
       double start;

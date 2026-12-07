@@ -107,8 +107,9 @@ Known limitations of the time measurements (also stated in the report):
 
 - The counters are updated inside the timed region, so times include instrumentation
   overhead that differs per algorithm and per compiler.
-- There is no warm-up run and the algorithm order is fixed; the first repetition is
-  often slower (flagged as *cold start*).
+- Each (dataset, size) gets one untimed warm-up pass, but the algorithm order is
+  fixed. A first repetition that is still much slower than the rest is flagged as
+  *cold start*.
 - Cross-OS time ratios mix OS, compiler and libc effects unless the compiler is the
   same. WSL2 runs inside a VM.
 
