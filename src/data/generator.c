@@ -25,6 +25,7 @@ uint32_t rng_next(Rng *rng) {
 }
 
 int rng_range(Rng *rng, int min, int max) {
+  uint32_t span;
   uint32_t range;
   uint32_t threshold;
   uint32_t r;
@@ -34,11 +35,14 @@ int rng_range(Rng *rng, int min, int max) {
     exit(EXIT_FAILURE);
   }
 
-  range = (uint32_t)(max - min + 1);
-  if (range == 0U) {
-    fprintf(stderr, "Invalid range\n");
-    exit(EXIT_FAILURE);
+  /* Unsigned arithmetic: max - min + 1 overflows int for intervals wider than INT_MAX.
+   * Converting the result back to int relies on GCC/Clang's modulo 2^32 conversion. */
+  span = (uint32_t)max - (uint32_t)min;
+  if (span == UINT32_MAX) {
+    /* The whole int range: every 32-bit value is equally likely. */
+    return (int)rng_next(rng);
   }
+  range = span + 1U;
 
   threshold = (UINT32_MAX / range) * range;
 
@@ -46,7 +50,7 @@ int rng_range(Rng *rng, int min, int max) {
     r = rng_next(rng);
   } while (r >= threshold);
 
-  return min + (int)(r % range);
+  return (int)((uint32_t)min + r % range);
 }
 
 const char *dataset_type_name(DatasetType type) {
