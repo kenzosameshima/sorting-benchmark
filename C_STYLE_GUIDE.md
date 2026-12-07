@@ -1,129 +1,125 @@
 # C Style Guide for Algorithm Analysis Project
 
 This guide is based on the Google C++ Style Guide adapted for C, along with
-best practices from the Linux Kernel.
+best practices from the Linux Kernel. Formatting is enforced by `.clang-format`
+(see section 5); the other rules are checked in review.
 
 ## 1. Naming
 
-- Functions: `snake_case` (for example, `bubble_sort`, `generate_random_images`)
-- Variables: `snake_case` (for example, `metrics`, `n`, `original`)
-- Constants: `ALL_CAPS` (for example, `QUADRATIC_LIMIT`, `MAX_SIZE`)
-- Types (`struct`): `UpperCamelCase` (for example, `Image`, `Metrics`)
-- Macros: `ALL_CAPS` (for example, `#define BUFFER_SIZE 1024`)
+- Functions: `snake_case` (for example, `bubble_sort`, `generate_images`)
+- Variables: `snake_case` (for example, `metrics`, `n`, `work_array`)
+- Constants and macros: `ALL_CAPS` (for example, `MAX_CUSTOM_SIZES`, `RADIX_BASE`)
+- Types (`struct`, `enum`): `UpperCamelCase` (for example, `Image`, `Metrics`,
+  `SortAlgorithm`, `DatasetType`)
+- Enum values: `ALL_CAPS` with a shared prefix (for example, `DATASET_RANDOM`)
 
 ## 2. Structure and Modularity
 
-- Keep each sorting algorithm in a separate `.c` and `.h` file.
-- Keep utility functions (copy array, check sorting) in `utils.c`.
-- Keep metrics handling in `metrics.c`.
-- Keep benchmark orchestration in `bench/benchmark.c`.
-- Suggested directories:
-
-```text
-sorting_analysis/
-  src/
-  src/data/
-  src/metrics/
-  src/sorting/
-  bench/
-  include/
-```
+- One sorting algorithm per file in `src/sorting/`, declared in
+  `include/sorting.h` and registered once in `src/sorting/registry.c` (see
+  "Algorithm Registry" in the README).
+- One header per module in `include/`.
+- Data generation lives in `src/data/`, metrics in `src/metrics/`, the benchmark
+  runner, statistics and validation in `src/benchmark/`, CSV output in
+  `src/output/`, and command-line parsing in `src/main.c`.
+- Shared helpers: the swap helpers in `include/common.h`, `is_sorted_by_size()`
+  in `src/utils.c`.
 
 ## 3. Headers
 
-- Always use header guards:
+- Always use header guards named after the file:
 
 ```c
-#ifndef SORTING_H
-#define SORTING_H
-// Declarations
-#endif // SORTING_H
+#ifndef SORT_ALGORITHM_H
+#define SORT_ALGORITHM_H
+/* declarations */
+#endif
 ```
 
 - `#pragma once` is acceptable if preferred.
 
 ## 4. Comments
 
-Document functions, parameters, and return values:
-
-```c
-/**
- * @brief Sorts an array of images using bubble sort.
- * @param arr Array of images.
- * @param n Number of elements.
- * @param metrics Structure for counting comparisons, movements, and swaps.
- */
-void bubble_sort(Image arr[], int n, Metrics *metrics);
-```
+Comment what the code cannot say on its own: what counts as a comparison, swap
+or movement, invariants, and the reason behind a non-obvious choice. A clear
+name and signature make most function comments unnecessary; when a function
+needs one, a short comment above it is enough. Both `/* */` and `//` are fine.
 
 Comment critical sections, such as counting comparisons and movements.
 
 ## 5. Formatting
 
-- Indentation: 2 or 4 spaces, consistently.
+- `.clang-format` (LLVM based) is the source of truth: 2-space indentation,
+  opening braces on the same line, indented `case` labels. Run
+  `cmake --build <build dir> --target format` before committing; the CI `format`
+  job fails otherwise.
 - Braces style:
 
 ```c
 if (condition) {
-    // code
+  /* code */
 } else {
-    // code
+  /* code */
 }
 ```
 
-- Prefer lines up to 80-100 characters.
+- End multi-line initializer lists with a trailing comma. clang-format then keeps
+  the closing brace on its own line, and adding an element changes one line.
+- Prefer lines up to 80-100 characters. This is not enforced, so long lines that
+  read better unbroken (such as registry entries) may stay.
 
 ## 6. Safety and Best Practices
 
-Always check return values of critical functions:
+Always check return values of critical functions (`malloc`, `fopen`,
+`snprintf`), report the problem and return a failure code:
 
 ```c
 if (!ptr) {
-    fprintf(stderr, "Allocation error\n");
-    return;
+  fprintf(stderr, "Allocation error\n");
+  return 0;
 }
 ```
 
-Reset metrics before each execution:
+Every sort function resets the metrics it receives before counting:
 
 ```c
-reset_metrics(&metrics);
+reset_metrics(metrics);
 ```
 
-Avoid unnecessary macros; prefer `const int` or `enum` where possible.
+Count swaps through `swap_images_counted()` (one swap, three movements) so every
+algorithm counts the same way.
+
+Avoid unnecessary macros; prefer `const` variables or `enum` where possible.
 
 ## 7. Functions
 
 Keep functions short and focused:
 
-- `swap()`: only swaps values.
+- `swap_images_counted()`: only swaps two elements and counts it.
 - `is_sorted_by_size()`: only checks the order.
-- Wrappers (`quick_sort_wrapper`, `merge_sort_wrapper`): handle extra
-  allocation or limits.
+- Registry adapters (`run_*` in `src/sorting/registry.c`): only adapt an
+  algorithm to the common `SortAlgorithmFunction` signature.
+
+Sort functions do not allocate. Algorithms that need scratch space (merge, radix)
+use the `temp` buffer the runner passes in, and set `needs_temp_buffer` in the
+registry.
 
 Avoid deep recursion unless necessary (Quick Sort, Merge Sort).
 
 ## 8. Experiment Structure
 
-- Separate data generation, algorithm execution, and metric recording.
-- Use wrappers for algorithms that require auxiliary allocation.
-- Generate CSV with:
-
-```text
-algorithm,size,repetitions,average_time,average_comparisons,average_movements
-```
+- Separate data generation (`generator.c`), algorithm execution (`runner.c`) and
+  metric recording (`csv_writer.c`).
+- Every algorithm sorts its own copy of the same base dataset in each repetition.
+- `src/output/csv_writer.c` is the only code that writes CSV; the columns are
+  documented under "Benchmark Output" in the README.
 
 ## 9. Compilation
 
-Use strict flags:
-
-```bash
-gcc -std=c11 -O2 -Iinclude -Wall -Wextra -Wpedantic \
-    -Wconversion -Wsign-conversion -Wshadow -Wformat=2 \
-    -Wcast-align -Wmissing-declarations -Wstrict-overflow=5 -Wundef -Werror
-```
-
-Ensure warnings are treated as errors (`-Werror`).
+- C17, plus C++17 for the `std::sort` baselines; GCC or Clang.
+- The warning flags are defined once, in `CMakeLists.txt` (`SB_WARNINGS`), and
+  listed under "Compilation Policy" in the README. Every build treats warnings as
+  errors, and code must also build with `-DSB_STRICT=ON`.
 
 ## Objective
 
