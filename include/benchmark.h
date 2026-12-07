@@ -16,6 +16,7 @@ typedef struct {
   const char *dump_dir;  // if set, export the first repetition's dataset here
 } BenchmarkConfig;
 
-void run_experiments(const BenchmarkConfig *config);
+// Returns 0 if any run, validation or output file failed.
+int run_experiments(const BenchmarkConfig *config);
 
 #endif

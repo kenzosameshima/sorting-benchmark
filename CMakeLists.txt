@@ -122,8 +122,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME report_scripts
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
             -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_report.py)
+  add_test(NAME benchmark_cli
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py)
+  set_tests_properties(benchmark_cli PROPERTIES
+    ENVIRONMENT "SB_BENCHMARK=$<TARGET_FILE:benchmark>")
 else()
-  message(STATUS "Python 3 not found: report script tests are skipped")
+  message(STATUS "Python 3 not found: report and CLI tests are skipped")
 endif()
 
 message(STATUS "Compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")

@@ -350,7 +350,9 @@ directly only have the `compiler`, `flags` and `seed` columns of the CSV.
 
 ## Reproducibility
 
-Use `--seed` to repeat the same input sequence:
+Use `--seed` to repeat the same input sequence. Each dataset and size is seeded on
+its own, so an input does not depend on which other datasets or sizes run with it.
+The benchmark exits with a non-zero code if a run, validation or output file fails.
 
 - Linux/macOS: make run ARGS="--seed 12345"
 - Windows (MinGW): mingw32-make run ARGS="--seed 12345"
