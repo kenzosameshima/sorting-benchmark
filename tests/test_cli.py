@@ -1,5 +1,6 @@
 """End-to-end tests of the benchmark command line (binary path in SB_BENCHMARK)."""
 
+import csv
 import os
 import subprocess
 import tempfile
@@ -30,6 +31,19 @@ class BenchmarkCliTest(unittest.TestCase):
             (self.tmp / "alone" / "zipf_100.csv").read_text(),
             (self.tmp / "mixed" / "zipf_100.csv").read_text(),
         )
+
+    def test_warm_up_pass_is_not_recorded(self):
+        self.run_benchmark("--sizes", "10", "--repetitions", "2")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            runs = list(csv.DictReader(file))
+        with open(self.tmp / "results" / "summary.csv", newline="") as file:
+            summary = list(csv.DictReader(file))
+
+        self.assertEqual(
+            [row["rep"] for row in runs], ["1"] * len(summary) + ["2"] * len(summary)
+        )
+        self.assertEqual({row["repetitions"] for row in summary}, {"2"})
 
     def test_unwritable_results_exit_nonzero(self):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
