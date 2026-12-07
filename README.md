@@ -115,6 +115,7 @@ Known limitations of the time measurements (also stated in the report):
 
 `.github/workflows/ci.yml` runs on every push and pull request:
 
+- `format`: fails if any C/C++ source differs from `.clang-format` (clang-format 19.1.5)
 - `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan)
   and Windows (MSYS2 UCRT64 gcc): build with `-Werror`, then `ctest`
 - `benchmark`: `run_suite.py` on Ubuntu and Windows with the same seed
@@ -165,9 +166,14 @@ counter cross-check (`python -m unittest discover -s tests -p test_report.py`).
 Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
 
 ```bash
-cmake --build --preset release --target format
+cmake --build --preset release --target format        # rewrite files in place
+cmake --build --preset release --target format-check  # what CI runs
 cmake --build --preset release --target lint
 ```
+
+CI pins clang-format 19.1.5, since other major versions format slightly differently.
+Install the same one with `pip install clang-format==19.1.5` (or
+`uv tool install clang-format==19.1.5`).
 
 ## Compilation Policy
 
