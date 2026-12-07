@@ -40,6 +40,24 @@ jobs:
           cmake -S . -B build/format
           cmake --build build/format --target format-check
 
+  # Static analysis with cppcheck; any finding fails the job. Pinned to
+  # ubuntu-24.04 so apt keeps serving cppcheck 2.13: a newer version would bring
+  # new checks and fail the build without a code change.
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install cppcheck
+        run: sudo apt-get update && sudo apt-get install -y cppcheck
+
+      - name: Run cppcheck
+        run: |
+          cppcheck --version
+          cmake -S . -B build/lint
+          cmake --build build/lint --target lint
+
   # Build with strict warnings as errors and run unit + golden-counter tests on
   # every supported OS/compiler/option combination.
   build-test:
