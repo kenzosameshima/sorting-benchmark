@@ -248,15 +248,15 @@ int run_experiments(const BenchmarkConfig *config) {
     DATASET_ORGAN_PIPE,
     DATASET_SAWTOOTH,
     DATASET_ZIPF,
-    DATASET_WIDE_RANGE
+    DATASET_WIDE_RANGE,
   };
+  const int all_dataset_count = (int)(sizeof(all_datasets) / sizeof(all_datasets[0]));
   const int *sizes = config->sizes ? config->sizes : default_sizes;
   int size_count = config->sizes ? config->size_count :
-                                  (int)(sizeof(default_sizes) / sizeof(default_sizes[0]));
+                                   (int)(sizeof(default_sizes) / sizeof(default_sizes[0]));
   const DatasetType *datasets = config->dataset_type == DATASET_ALL ? all_datasets :
-                                                               &config->dataset_type;
-  int dataset_count = config->dataset_type == DATASET_ALL ?
-      (int)(sizeof(all_datasets) / sizeof(all_datasets[0])) : 1;
+                                                                      &config->dataset_type;
+  int dataset_count = config->dataset_type == DATASET_ALL ? all_dataset_count : 1;
   size_t algorithm_count_size = 0U;
   const SortAlgorithm *algorithms = get_sort_algorithms(&algorithm_count_size);
   int algorithm_count;

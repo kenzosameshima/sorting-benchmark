@@ -96,7 +96,7 @@ int main(int argc, char *argv[]) {
     DATASET_RANDOM,
     NULL,
     0,
-    NULL
+    NULL,
   };
 
   for (int i = 1; i < argc; i++) {

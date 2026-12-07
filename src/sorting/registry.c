@@ -71,7 +71,7 @@ const SortAlgorithm *get_sort_algorithms(size_t *count) {
     {"shell", "Shell sort with Knuth gaps (3k+1)", run_shell, 0, 0, 0, 0},
     {"qsort", "C library qsort baseline (only comparisons are counted)", run_qsort_libc, 0, 0, 0, 1},
     {"std_sort", "C++ std::sort (introsort) baseline (only comparisons are counted)", run_std_sort, 0, 0, 0, 1},
-    {"std_stable_sort", "C++ std::stable_sort baseline (only comparisons are counted)", run_std_stable_sort, 0, 1, 0, 1}
+    {"std_stable_sort", "C++ std::stable_sort baseline (only comparisons are counted)", run_std_stable_sort, 0, 1, 0, 1},
   };
 
   if (count) {
