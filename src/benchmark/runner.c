@@ -88,7 +88,6 @@ static int run_size(const BenchmarkConfig *config,
                     int algorithm_count,
                     int n,
                     DatasetType dataset_type,
-                    Rng *rng,
                     const char *timestamp,
                     const ResultFiles *files) {
   int repetitions = config->repetitions > 0 ? config->repetitions : get_repetitions_for_size(n);
@@ -97,6 +96,8 @@ static int run_size(const BenchmarkConfig *config,
   Image *work_array = checked_malloc_array((size_t)n, sizeof(Image));
   Image *temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
   AlgorithmResult *results = checked_malloc_array((size_t)algorithm_count, sizeof(*results));
+  Rng rng;
+  int ok = 1;
 
   if (!base_dataset || !work_array || !temp_buffer || !results) {
     fprintf(stderr, "Failed to allocate memory for benchmark (n=%d).\n", n);
@@ -128,11 +129,14 @@ static int run_size(const BenchmarkConfig *config,
          repetitions,
          config->seed);
 
+  /* Seeded per (dataset, size): the input never depends on what ran before. */
+  rng_seed(&rng, config->seed);
+
   for (int rep = 0; rep < repetitions; rep++) {
-    generate_images(base_dataset, n, rng, dataset_type);
+    generate_images(base_dataset, n, &rng, dataset_type);
 
     if (rep == 0 && config->dump_dir) {
-      write_dataset_csv(config->dump_dir, dataset_name, n, base_dataset);
+      ok &= write_dataset_csv(config->dump_dir, dataset_name, n, base_dataset);
     }
 
     for (int a = 0; a < algorithm_count; a++) {
@@ -166,6 +170,7 @@ static int run_size(const BenchmarkConfig *config,
                 n,
                 rep + 1);
         results[a].skipped = 1;
+        ok = 0;
         write_skipped_run_row(files->runs,
                               &algorithms[a],
                               n,
@@ -205,18 +210,21 @@ static int run_size(const BenchmarkConfig *config,
                       dataset_name,
                       timestamp);
   }
-  fflush(files->runs);
-  fflush(files->summary);
+  if (fflush(files->runs) != 0 || fflush(files->summary) != 0 ||
+      ferror(files->runs) || ferror(files->summary)) {
+    fprintf(stderr, "Failed to write results (n=%d).\n", n);
+    ok = 0;
+  }
 
   free_algorithm_results(results, algorithm_count);
   free(results);
   free(base_dataset);
   free(work_array);
   free(temp_buffer);
-  return 1;
+  return ok;
 }
 
-void run_experiments(const BenchmarkConfig *config) {
+int run_experiments(const BenchmarkConfig *config) {
   static const int default_sizes[] = {100, 1000, 10000, 100000};
   static const DatasetType all_datasets[] = {
     DATASET_RANDOM,
@@ -241,20 +249,19 @@ void run_experiments(const BenchmarkConfig *config) {
   int algorithm_count;
   char timestamp[32];
   ResultFiles files;
-  Rng rng;
+  int ok = 1;
 
   if (algorithm_count_size > (size_t)INT_MAX) {
     fprintf(stderr, "Algorithm count exceeds the supported limit.\n");
-    return;
+    return 0;
   }
   algorithm_count = (int)algorithm_count_size;
 
   if (!open_result_files(&files, "results")) {
-    return;
+    return 0;
   }
 
   format_timestamp(timestamp, sizeof(timestamp));
-  rng_seed(&rng, config->seed);
   write_result_headers(&files);
 
   for (int d = 0; d < dataset_count; d++) {
@@ -265,10 +272,16 @@ void run_experiments(const BenchmarkConfig *config) {
         continue;
       }
 
-      (void)run_size(config, algorithms, algorithm_count, n, datasets[d], &rng, timestamp, &files);
+      ok &= run_size(config, algorithms, algorithm_count, n, datasets[d], timestamp, &files);
     }
   }
 
   close_result_files(&files);
+  if (!ok) {
+    fprintf(stderr, "Experiments failed; see the errors above.\n");
+    return 0;
+  }
+
   printf("Experiments finished. Results saved to results/results.csv and results/summary.csv\n");
+  return 1;
 }

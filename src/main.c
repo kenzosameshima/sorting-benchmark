@@ -177,6 +177,5 @@ int main(int argc, char *argv[]) {
   }
 
   printf("Seed: %u\n", config.seed);
-  run_experiments(&config);
-  return 0;
+  return run_experiments(&config) ? EXIT_SUCCESS : EXIT_FAILURE;
 }
