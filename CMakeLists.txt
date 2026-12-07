@@ -139,8 +139,11 @@ add_custom_target(format
   COMMAND clang-format -i ${SB_FORMAT_FILES}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "clang-format (needs clang-format on PATH)")
+# Without -Iinclude cppcheck misses the project's types and reports every
+# #include as missing; system headers are not needed for its analysis.
 add_custom_target(lint
-  COMMAND cppcheck --enable=all src/ tests/
+  COMMAND cppcheck --enable=all --std=c17 -Iinclude --suppress=missingIncludeSystem
+          --suppress=checkersReport --error-exitcode=1 --quiet src/ tests/
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "cppcheck (needs cppcheck on PATH)")
 
