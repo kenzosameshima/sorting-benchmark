@@ -74,7 +74,7 @@ static void *checked_malloc_array(size_t count, size_t element_size) {
 
 static void format_timestamp(char buffer[], size_t size) {
   time_t now = time(NULL);
-  struct tm *tm_info = localtime(&now);
+  const struct tm *tm_info = localtime(&now);
 
   if (!tm_info || strftime(buffer, size, "%Y-%m-%dT%H:%M:%S%z", tm_info) == 0U) {
     if (size > 0U) {
