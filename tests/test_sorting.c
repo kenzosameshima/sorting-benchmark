@@ -1,3 +1,4 @@
+#include <ctype.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -243,7 +244,8 @@ static int test_summary_reports_invalid_sort(void) {
  * (algorithm, dataset, size, seed). They were captured with seed 42 and are
  * identical on Windows (MinGW gcc 15), Ubuntu (gcc 13) and clang, so any
  * mismatch means an algorithm, counter, or RNG/generator change.
- * Regenerate deliberately (and review the diff) when one of those changes.
+ * Regenerate deliberately (and review the diff) when one of those changes:
+ * test_sorting --print-golden prints the whole table.
  */
 #define GOLDEN_SEED 42U
 
@@ -261,84 +263,164 @@ static const GoldenCounters golden_counters[] = {
   {"selection", DATASET_RANDOM, 100, 4950U, 94U, 282U},
   {"insertion", DATASET_RANDOM, 100, 2418U, 0U, 2519U},
   {"quick", DATASET_RANDOM, 100, 1118U, 528U, 1642U},
+  {"quick_naive", DATASET_RANDOM, 100, 736U, 332U, 996U},
   {"merge", DATASET_RANDOM, 100, 539U, 0U, 1344U},
   {"heap", DATASET_RANDOM, 100, 1018U, 581U, 1743U},
+  {"radix", DATASET_RANDOM, 100, 0U, 0U, 400U},
+  {"shell", DATASET_RANDOM, 100, 772U, 0U, 1162U},
   {"bubble", DATASET_SORTED, 100, 4950U, 0U, 0U},
   {"selection", DATASET_SORTED, 100, 4950U, 0U, 0U},
   {"insertion", DATASET_SORTED, 100, 99U, 0U, 198U},
   {"quick", DATASET_SORTED, 100, 1619U, 738U, 2270U},
+  {"quick_naive", DATASET_SORTED, 100, 4950U, 0U, 0U},
   {"merge", DATASET_SORTED, 100, 356U, 0U, 1344U},
   {"heap", DATASET_SORTED, 100, 1081U, 640U, 1920U},
+  {"radix", DATASET_SORTED, 100, 0U, 0U, 400U},
+  {"shell", DATASET_SORTED, 100, 342U, 0U, 684U},
   {"bubble", DATASET_REVERSED, 100, 4950U, 4950U, 14850U},
   {"selection", DATASET_REVERSED, 100, 4950U, 50U, 150U},
   {"insertion", DATASET_REVERSED, 100, 4950U, 0U, 5148U},
   {"quick", DATASET_REVERSED, 100, 1348U, 624U, 1931U},
+  {"quick_naive", DATASET_REVERSED, 100, 4950U, 50U, 150U},
   {"merge", DATASET_REVERSED, 100, 316U, 0U, 1344U},
   {"heap", DATASET_REVERSED, 100, 944U, 516U, 1548U},
+  {"radix", DATASET_REVERSED, 100, 0U, 0U, 400U},
+  {"shell", DATASET_REVERSED, 100, 500U, 0U, 914U},
   {"bubble", DATASET_NEARLY_SORTED, 100, 4950U, 31U, 93U},
   {"selection", DATASET_NEARLY_SORTED, 100, 4950U, 1U, 3U},
   {"insertion", DATASET_NEARLY_SORTED, 100, 130U, 0U, 229U},
   {"quick", DATASET_NEARLY_SORTED, 100, 1624U, 739U, 2274U},
+  {"quick_naive", DATASET_NEARLY_SORTED, 100, 4134U, 1U, 3U},
   {"merge", DATASET_NEARLY_SORTED, 100, 371U, 0U, 1344U},
   {"heap", DATASET_NEARLY_SORTED, 100, 1084U, 639U, 1917U},
+  {"radix", DATASET_NEARLY_SORTED, 100, 0U, 0U, 400U},
+  {"shell", DATASET_NEARLY_SORTED, 100, 361U, 0U, 703U},
   {"bubble", DATASET_FEW_UNIQUE, 100, 4950U, 2128U, 6384U},
   {"selection", DATASET_FEW_UNIQUE, 100, 4950U, 90U, 270U},
   {"insertion", DATASET_FEW_UNIQUE, 100, 2226U, 0U, 2326U},
   {"quick", DATASET_FEW_UNIQUE, 100, 605U, 251U, 763U},
+  {"quick_naive", DATASET_FEW_UNIQUE, 100, 825U, 153U, 459U},
   {"merge", DATASET_FEW_UNIQUE, 100, 537U, 0U, 1344U},
   {"heap", DATASET_FEW_UNIQUE, 100, 999U, 544U, 1632U},
+  {"radix", DATASET_FEW_UNIQUE, 100, 0U, 0U, 400U},
+  {"shell", DATASET_FEW_UNIQUE, 100, 532U, 0U, 905U},
+  {"bubble", DATASET_ORGAN_PIPE, 100, 4950U, 2401U, 7203U},
+  {"selection", DATASET_ORGAN_PIPE, 100, 4950U, 95U, 285U},
+  {"insertion", DATASET_ORGAN_PIPE, 100, 2500U, 0U, 2599U},
+  {"quick", DATASET_ORGAN_PIPE, 100, 1458U, 691U, 2122U},
+  {"quick_naive", DATASET_ORGAN_PIPE, 100, 1150U, 427U, 1281U},
+  {"merge", DATASET_ORGAN_PIPE, 100, 384U, 0U, 1344U},
+  {"heap", DATASET_ORGAN_PIPE, 100, 1046U, 584U, 1752U},
+  {"radix", DATASET_ORGAN_PIPE, 100, 0U, 0U, 400U},
+  {"shell", DATASET_ORGAN_PIPE, 100, 521U, 0U, 885U},
+  {"bubble", DATASET_SAWTOOTH, 100, 4950U, 2152U, 6456U},
+  {"selection", DATASET_SAWTOOTH, 100, 4950U, 88U, 264U},
+  {"insertion", DATASET_SAWTOOTH, 100, 2251U, 0U, 2350U},
+  {"quick", DATASET_SAWTOOTH, 100, 646U, 270U, 822U},
+  {"quick_naive", DATASET_SAWTOOTH, 100, 843U, 215U, 645U},
+  {"merge", DATASET_SAWTOOTH, 100, 516U, 0U, 1344U},
+  {"heap", DATASET_SAWTOOTH, 100, 989U, 540U, 1620U},
+  {"radix", DATASET_SAWTOOTH, 100, 0U, 0U, 400U},
+  {"shell", DATASET_SAWTOOTH, 100, 571U, 0U, 939U},
+  {"bubble", DATASET_ZIPF, 100, 4950U, 1656U, 4968U},
+  {"selection", DATASET_ZIPF, 100, 4950U, 97U, 291U},
+  {"insertion", DATASET_ZIPF, 100, 1754U, 0U, 1854U},
+  {"quick", DATASET_ZIPF, 100, 449U, 164U, 504U},
+  {"quick_naive", DATASET_ZIPF, 100, 1764U, 135U, 405U},
+  {"merge", DATASET_ZIPF, 100, 532U, 0U, 1344U},
+  {"heap", DATASET_ZIPF, 100, 717U, 349U, 1047U},
+  {"radix", DATASET_ZIPF, 100, 0U, 0U, 400U},
+  {"shell", DATASET_ZIPF, 100, 499U, 0U, 858U},
+  {"bubble", DATASET_WIDE_RANGE, 100, 4950U, 2293U, 6879U},
+  {"selection", DATASET_WIDE_RANGE, 100, 4950U, 97U, 291U},
+  {"insertion", DATASET_WIDE_RANGE, 100, 2386U, 0U, 2491U},
+  {"quick", DATASET_WIDE_RANGE, 100, 1103U, 531U, 1650U},
+  {"quick_naive", DATASET_WIDE_RANGE, 100, 606U, 243U, 729U},
+  {"merge", DATASET_WIDE_RANGE, 100, 531U, 0U, 1344U},
+  {"heap", DATASET_WIDE_RANGE, 100, 1032U, 591U, 1773U},
+  {"radix", DATASET_WIDE_RANGE, 100, 0U, 0U, 400U},
+  {"shell", DATASET_WIDE_RANGE, 100, 689U, 0U, 1065U},
   {"bubble", DATASET_RANDOM, 1000, 499500U, 247908U, 743724U},
   {"selection", DATASET_RANDOM, 1000, 499500U, 992U, 2976U},
   {"insertion", DATASET_RANDOM, 1000, 248897U, 0U, 249906U},
   {"quick", DATASET_RANDOM, 1000, 17245U, 9362U, 28633U},
+  {"quick_naive", DATASET_RANDOM, 1000, 10813U, 4802U, 14406U},
   {"merge", DATASET_RANDOM, 1000, 8699U, 0U, 19952U},
   {"heap", DATASET_RANDOM, 1000, 16827U, 9083U, 27249U},
+  {"radix", DATASET_RANDOM, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_RANDOM, 1000, 13729U, 0U, 19616U},
   {"bubble", DATASET_SORTED, 1000, 499500U, 0U, 0U},
   {"selection", DATASET_SORTED, 1000, 499500U, 0U, 0U},
   {"insertion", DATASET_SORTED, 1000, 999U, 0U, 1998U},
   {"quick", DATASET_SORTED, 1000, 48079U, 23494U, 71059U},
+  {"quick_naive", DATASET_SORTED, 1000, 499500U, 0U, 0U},
   {"merge", DATASET_SORTED, 1000, 5044U, 0U, 19952U},
   {"heap", DATASET_SORTED, 1000, 17583U, 9708U, 29124U},
+  {"radix", DATASET_SORTED, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_SORTED, 1000, 5457U, 0U, 10914U},
   {"bubble", DATASET_REVERSED, 1000, 499500U, 499500U, 1498500U},
   {"selection", DATASET_REVERSED, 1000, 499500U, 500U, 1500U},
   {"insertion", DATASET_REVERSED, 1000, 499500U, 0U, 501498U},
   {"quick", DATASET_REVERSED, 1000, 36487U, 18152U, 55030U},
+  {"quick_naive", DATASET_REVERSED, 1000, 499500U, 500U, 1500U},
   {"merge", DATASET_REVERSED, 1000, 4932U, 0U, 19952U},
   {"heap", DATASET_REVERSED, 1000, 15965U, 8316U, 24948U},
+  {"radix", DATASET_REVERSED, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_REVERSED, 1000, 8550U, 0U, 14834U},
   {"bubble", DATASET_NEARLY_SORTED, 1000, 499500U, 5740U, 17220U},
   {"selection", DATASET_NEARLY_SORTED, 1000, 499500U, 10U, 30U},
   {"insertion", DATASET_NEARLY_SORTED, 1000, 6739U, 0U, 7738U},
   {"quick", DATASET_NEARLY_SORTED, 1000, 24999U, 12352U, 37625U},
+  {"quick_naive", DATASET_NEARLY_SORTED, 1000, 107286U, 1010U, 3030U},
   {"merge", DATASET_NEARLY_SORTED, 1000, 6779U, 0U, 19952U},
   {"heap", DATASET_NEARLY_SORTED, 1000, 17571U, 9684U, 29052U},
+  {"radix", DATASET_NEARLY_SORTED, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_NEARLY_SORTED, 1000, 7953U, 0U, 13420U},
   {"bubble", DATASET_FEW_UNIQUE, 1000, 499500U, 222170U, 666510U},
   {"selection", DATASET_FEW_UNIQUE, 1000, 499500U, 901U, 2703U},
   {"insertion", DATASET_FEW_UNIQUE, 1000, 223167U, 0U, 224168U},
   {"quick", DATASET_FEW_UNIQUE, 1000, 4940U, 2008U, 6034U},
+  {"quick_naive", DATASET_FEW_UNIQUE, 1000, 53044U, 1702U, 5106U},
   {"merge", DATASET_FEW_UNIQUE, 1000, 8503U, 0U, 19952U},
   {"heap", DATASET_FEW_UNIQUE, 1000, 15927U, 8363U, 25089U},
-  {"shell", DATASET_RANDOM, 100, 772U, 0U, 1162U},
-  {"shell", DATASET_SORTED, 100, 342U, 0U, 684U},
-  {"shell", DATASET_REVERSED, 100, 500U, 0U, 914U},
-  {"shell", DATASET_NEARLY_SORTED, 100, 361U, 0U, 703U},
-  {"shell", DATASET_FEW_UNIQUE, 100, 532U, 0U, 905U},
-  {"shell", DATASET_RANDOM, 1000, 13729U, 0U, 19616U},
-  {"shell", DATASET_SORTED, 1000, 5457U, 0U, 10914U},
-  {"shell", DATASET_REVERSED, 1000, 8550U, 0U, 14834U},
-  {"shell", DATASET_NEARLY_SORTED, 1000, 7953U, 0U, 13420U},
+  {"radix", DATASET_FEW_UNIQUE, 1000, 0U, 0U, 4000U},
   {"shell", DATASET_FEW_UNIQUE, 1000, 8247U, 0U, 14019U},
+  {"bubble", DATASET_ORGAN_PIPE, 1000, 499500U, 249001U, 747003U},
+  {"selection", DATASET_ORGAN_PIPE, 1000, 499500U, 995U, 2985U},
+  {"insertion", DATASET_ORGAN_PIPE, 1000, 250000U, 0U, 250999U},
+  {"quick", DATASET_ORGAN_PIPE, 1000, 34726U, 18578U, 56233U},
+  {"quick_naive", DATASET_ORGAN_PIPE, 1000, 85285U, 75726U, 227178U},
+  {"merge", DATASET_ORGAN_PIPE, 1000, 5486U, 0U, 19952U},
+  {"heap", DATASET_ORGAN_PIPE, 1000, 17207U, 9207U, 27621U},
+  {"radix", DATASET_ORGAN_PIPE, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_ORGAN_PIPE, 1000, 8235U, 0U, 13941U},
+  {"bubble", DATASET_SAWTOOTH, 1000, 499500U, 217000U, 651000U},
+  {"selection", DATASET_SAWTOOTH, 1000, 499500U, 986U, 2958U},
   {"insertion", DATASET_SAWTOOTH, 1000, 217999U, 0U, 218998U},
   {"quick", DATASET_SAWTOOTH, 1000, 16431U, 8759U, 26402U},
+  {"quick_naive", DATASET_SAWTOOTH, 1000, 28224U, 17941U, 53823U},
   {"merge", DATASET_SAWTOOTH, 1000, 6532U, 0U, 19952U},
   {"heap", DATASET_SAWTOOTH, 1000, 16546U, 8803U, 26409U},
+  {"radix", DATASET_SAWTOOTH, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_SAWTOOTH, 1000, 11802U, 0U, 17919U},
+  {"bubble", DATASET_ZIPF, 1000, 499500U, 179096U, 537288U},
+  {"selection", DATASET_ZIPF, 1000, 499500U, 992U, 2976U},
   {"insertion", DATASET_ZIPF, 1000, 180094U, 0U, 181094U},
   {"quick", DATASET_ZIPF, 1000, 4710U, 2066U, 6231U},
+  {"quick_naive", DATASET_ZIPF, 1000, 159854U, 1512U, 4536U},
   {"merge", DATASET_ZIPF, 1000, 8653U, 0U, 19952U},
   {"heap", DATASET_ZIPF, 1000, 10211U, 4942U, 14826U},
+  {"radix", DATASET_ZIPF, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_ZIPF, 1000, 7918U, 0U, 13561U},
+  {"bubble", DATASET_WIDE_RANGE, 1000, 499500U, 250401U, 751203U},
+  {"selection", DATASET_WIDE_RANGE, 1000, 499500U, 997U, 2991U},
   {"insertion", DATASET_WIDE_RANGE, 1000, 251389U, 0U, 252399U},
   {"quick", DATASET_WIDE_RANGE, 1000, 16551U, 9195U, 28161U},
+  {"quick_naive", DATASET_WIDE_RANGE, 1000, 10965U, 5591U, 16773U},
   {"merge", DATASET_WIDE_RANGE, 1000, 8685U, 0U, 19952U},
   {"heap", DATASET_WIDE_RANGE, 1000, 16839U, 9083U, 27249U},
+  {"radix", DATASET_WIDE_RANGE, 1000, 0U, 0U, 4000U},
+  {"shell", DATASET_WIDE_RANGE, 1000, 14357U, 0U, 20249U},
 };
 
 static const SortAlgorithm *find_sort_algorithm(const char *name) {
@@ -354,45 +436,54 @@ static const SortAlgorithm *find_sort_algorithm(const char *name) {
   return NULL;
 }
 
-static int check_golden_entry(const GoldenCounters *golden) {
-  const SortAlgorithm *sorter = find_sort_algorithm(golden->algorithm);
-  Metrics metrics;
+/* Sorts the GOLDEN_SEED input; returns 0 if the algorithm is unknown, memory runs out or the
+ * result is not a sorted permutation. */
+static int measure_counters(const char *algorithm, DatasetType dataset, int size, Metrics *metrics) {
+  const SortAlgorithm *sorter = find_sort_algorithm(algorithm);
   Rng rng;
-  Image *images = malloc((size_t)golden->size * sizeof(Image));
-  Image *temp = malloc((size_t)golden->size * sizeof(Image));
+  Image *images = malloc((size_t)size * sizeof(Image));
+  Image *temp = malloc((size_t)size * sizeof(Image));
   int ok = 0;
 
   if (sorter && images && temp) {
     rng_seed(&rng, GOLDEN_SEED);
-    generate_images(images, golden->size, &rng, golden->dataset);
-    sorter->sort(images, golden->size, temp, &metrics);
-
-    ok = validate_sorted_images(images, golden->size) &&
-         metrics.comparisons == golden->comparisons &&
-         metrics.swaps == golden->swaps &&
-         metrics.movements == golden->movements;
-
-    if (!ok) {
-      fprintf(stderr,
-              "Golden failure: %s/%s n=%d expected cmp=%" PRIu64 " swp=%" PRIu64 " mov=%" PRIu64
-              " obtido cmp=%" PRIu64 " swp=%" PRIu64 " mov=%" PRIu64 ".\n",
-              golden->algorithm,
-              dataset_type_name(golden->dataset),
-              golden->size,
-              golden->comparisons,
-              golden->swaps,
-              golden->movements,
-              metrics.comparisons,
-              metrics.swaps,
-              metrics.movements);
-    }
-  } else {
-    fprintf(stderr, "Golden failure: algorithm '%s' missing or out of memory.\n", golden->algorithm);
+    generate_images(images, size, &rng, dataset);
+    sorter->sort(images, size, temp, metrics);
+    ok = validate_sorted_images(images, size);
   }
 
   free(images);
   free(temp);
   return ok;
+}
+
+static int check_golden_entry(const GoldenCounters *golden) {
+  Metrics metrics;
+
+  if (!measure_counters(golden->algorithm, golden->dataset, golden->size, &metrics)) {
+    fprintf(stderr, "Golden failure: %s/%s n=%d is missing, out of memory or not sorted.\n",
+            golden->algorithm, dataset_type_name(golden->dataset), golden->size);
+    return 0;
+  }
+
+  if (metrics.comparisons != golden->comparisons || metrics.swaps != golden->swaps ||
+      metrics.movements != golden->movements) {
+    fprintf(stderr,
+            "Golden failure: %s/%s n=%d expected cmp=%" PRIu64 " swp=%" PRIu64 " mov=%" PRIu64
+            " got cmp=%" PRIu64 " swp=%" PRIu64 " mov=%" PRIu64 ".\n",
+            golden->algorithm,
+            dataset_type_name(golden->dataset),
+            golden->size,
+            golden->comparisons,
+            golden->swaps,
+            golden->movements,
+            metrics.comparisons,
+            metrics.swaps,
+            metrics.movements);
+    return 0;
+  }
+
+  return 1;
 }
 
 static int test_golden_counters(void) {
@@ -407,7 +498,77 @@ static int test_golden_counters(void) {
   return failures == 0;
 }
 
-int main(void) {
+static const int golden_sizes[] = {100, 1000};
+
+static int has_golden_entry(const char *algorithm, DatasetType dataset, int size) {
+  for (size_t i = 0; i < sizeof(golden_counters) / sizeof(golden_counters[0]); i++) {
+    if (strcmp(golden_counters[i].algorithm, algorithm) == 0 &&
+        golden_counters[i].dataset == dataset && golden_counters[i].size == size) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+/* Library baselines are left out: their counters depend on the platform's libc/libstdc++. */
+static int test_golden_coverage(void) {
+  size_t count = 0U;
+  const SortAlgorithm *algorithms = get_sort_algorithms(&count);
+  int missing = 0;
+
+  for (size_t a = 0; a < count; a++) {
+    if (algorithms[a].is_library_baseline) {
+      continue;
+    }
+    for (int d = DATASET_RANDOM; d < DATASET_ALL; d++) {
+      for (size_t s = 0; s < sizeof(golden_sizes) / sizeof(golden_sizes[0]); s++) {
+        if (!has_golden_entry(algorithms[a].name, (DatasetType)d, golden_sizes[s])) {
+          fprintf(stderr, "Golden counters missing: %s/%s n=%d.\n",
+                  algorithms[a].name, dataset_type_name((DatasetType)d), golden_sizes[s]);
+          missing++;
+        }
+      }
+    }
+  }
+
+  return missing == 0;
+}
+
+/* `test_sorting --print-golden` prints a complete golden_counters table, in the same order
+ * (size, dataset, algorithm), to paste over the one above after a deliberate change. */
+static int print_golden_table(void) {
+  size_t count = 0U;
+  const SortAlgorithm *algorithms = get_sort_algorithms(&count);
+
+  for (size_t s = 0; s < sizeof(golden_sizes) / sizeof(golden_sizes[0]); s++) {
+    for (int d = DATASET_RANDOM; d < DATASET_ALL; d++) {
+      for (size_t a = 0; a < count; a++) {
+        const char *dataset = dataset_type_name((DatasetType)d);
+        Metrics metrics;
+
+        if (algorithms[a].is_library_baseline) {
+          continue;
+        }
+        if (!measure_counters(algorithms[a].name, (DatasetType)d, golden_sizes[s], &metrics)) {
+          fprintf(stderr, "Cannot measure %s/%s n=%d.\n", algorithms[a].name, dataset, golden_sizes[s]);
+          return 1;
+        }
+
+        printf("  {\"%s\", DATASET_", algorithms[a].name);
+        for (const char *c = dataset; *c != '\0'; c++) {
+          putchar(toupper((unsigned char)*c));
+        }
+        printf(", %d, %" PRIu64 "U, %" PRIu64 "U, %" PRIu64 "U},\n",
+               golden_sizes[s], metrics.comparisons, metrics.swaps, metrics.movements);
+      }
+    }
+  }
+
+  return 0;
+}
+
+int main(int argc, char *argv[]) {
   static const int single[] = {42};
   static const int sorted[] = {1, 2, 3, 4, 5, 6};
   static const int reversed[] = {6, 5, 4, 3, 2, 1};
@@ -428,6 +589,10 @@ int main(void) {
   int num_cases = (int)(sizeof(cases) / sizeof(cases[0]));
   size_t sorter_count = 0U;
   const SortAlgorithm *sorters = get_sort_algorithms(&sorter_count);
+
+  if (argc == 2 && strcmp(argv[1], "--print-golden") == 0) {
+    return print_golden_table();
+  }
 
   for (size_t s = 0; s < sorter_count; s++) {
     for (int c = 0; c < num_cases; c++) {
@@ -485,8 +650,13 @@ int main(void) {
     failures++;
   }
 
+  if (!test_golden_coverage()) {
+    fprintf(stderr, "Failure: golden counters do not cover every algorithm, dataset and size.\n");
+    failures++;
+  }
+
   if (failures != 0) {
-    fprintf(stderr, "%d teste(s) falharam.\n", failures);
+    fprintf(stderr, "%d test(s) failed.\n", failures);
     return 1;
   }
 

@@ -152,10 +152,14 @@ Delete `build/` to start from scratch.
 
 The C tests include **golden counters**: `comparisons`, `swaps` and `movements` for
 every algorithm x dataset at n=100 and n=1000 with seed 42 are pinned in
-`tests/test_sorting.c`. They are deterministic and were verified identical on
-MinGW gcc 15, Ubuntu gcc 13 and clang 18. A failure means an algorithm, a counter,
-the RNG or a generator changed. If that change is intentional, regenerate the table
-and review the diff. `tests/test_report.py` covers the report statistics and the
+`tests/test_sorting.c`, except the library baselines, whose counters depend on the
+platform's libc/libstdc++. They are deterministic and identical across operating
+systems and compilers; CI checks them on MinGW gcc, Ubuntu gcc and clang. A failure
+means an algorithm, a counter, the RNG or a generator changed. If that change is
+intentional, run `test_sorting --print-golden`, paste its output over the
+`golden_counters` table and review the diff. A test also fails when an algorithm or
+dataset has no entries, so a new one needs the same step. `tests/test_report.py`
+covers the report statistics and the
 counter cross-check (`python -m unittest discover -s tests -p test_report.py`).
 
 Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
