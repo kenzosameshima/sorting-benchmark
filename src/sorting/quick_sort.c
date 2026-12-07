@@ -8,18 +8,16 @@ static int median_of_three(Image arr[], int a, int b, int c, Metrics *metrics) {
     b = temp;
   }
 
+  /* Now arr[a] <= arr[b]. Only the larger of a and c matters from here on. */
   metrics->comparisons++;
   if (arr[a].size > arr[c].size) {
-    int temp = a;
-    a = c;
-    c = temp;
+    c = a;
   }
 
+  /* The median is the smaller of b and that larger value. */
   metrics->comparisons++;
   if (arr[b].size > arr[c].size) {
-    int temp = b;
     b = c;
-    c = temp;
   }
 
   return b;
