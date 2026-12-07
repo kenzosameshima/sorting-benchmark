@@ -590,6 +590,8 @@ static int print_golden_table(void) {
   return 0;
 }
 
+/* The C standard fixes main's parameter types, so argv stays non-const. */
+// cppcheck-suppress constParameter
 int main(int argc, char *argv[]) {
   static const int single[] = {42};
   static const int sorted[] = {1, 2, 3, 4, 5, 6};
