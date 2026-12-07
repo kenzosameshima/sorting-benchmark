@@ -81,31 +81,14 @@ int parse_dataset_type(const char *name, DatasetType *type) {
     return 0;
   }
 
-  if (strcmp(name, "random") == 0) {
-    *type = DATASET_RANDOM;
-  } else if (strcmp(name, "sorted") == 0) {
-    *type = DATASET_SORTED;
-  } else if (strcmp(name, "reversed") == 0) {
-    *type = DATASET_REVERSED;
-  } else if (strcmp(name, "nearly_sorted") == 0) {
-    *type = DATASET_NEARLY_SORTED;
-  } else if (strcmp(name, "few_unique") == 0) {
-    *type = DATASET_FEW_UNIQUE;
-  } else if (strcmp(name, "organ_pipe") == 0) {
-    *type = DATASET_ORGAN_PIPE;
-  } else if (strcmp(name, "sawtooth") == 0) {
-    *type = DATASET_SAWTOOTH;
-  } else if (strcmp(name, "zipf") == 0) {
-    *type = DATASET_ZIPF;
-  } else if (strcmp(name, "wide_range") == 0) {
-    *type = DATASET_WIDE_RANGE;
-  } else if (strcmp(name, "all") == 0) {
-    *type = DATASET_ALL;
-  } else {
-    return 0;
+  for (int i = DATASET_RANDOM; i <= DATASET_ALL; i++) {
+    if (strcmp(name, dataset_type_name((DatasetType)i)) == 0) {
+      *type = (DatasetType)i;
+      return 1;
+    }
   }
 
-  return 1;
+  return 0;
 }
 
 static void initialize_ids(Image images[], int n) {
