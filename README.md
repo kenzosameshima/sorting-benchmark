@@ -36,7 +36,7 @@ reporting.
 - tests/test_report.py: tests for the report tooling (Python)
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
-- CMakeLists.txt, CMakePresets.json: primary build system (the Makefile still works)
+- CMakeLists.txt, CMakePresets.json: build system
 - .github/workflows/ci.yml: CI on Ubuntu and Windows
 - results/: generated CSV output of a direct `./benchmark` run
 - runs/: one directory per `run_suite.py` run (CSV, `run_info.json`, log; git-ignored)
@@ -44,10 +44,9 @@ reporting.
 ## Build Requirements
 
 - GCC or Clang with C17 and C++17 support (`gcc`+`g++` or `clang`+`clang++`) (MinGW/MSYS2 UCRT64 on Windows; MSVC is not supported)
-- CMake 3.16+ and Ninja (recommended), or make / mingw32-make
+- CMake 3.16+ and Ninja (recommended), or a Makefiles generator
 - Python 3.8+ for `scripts/run_suite.py` and `scripts/build_report.py` (standard library only)
-- clang-format for `make format`
-- cppcheck for `make lint`
+- clang-format for the `format` target, cppcheck for the `lint` target (optional)
 
 ## Recommended Workflow (CMake + run_suite)
 
@@ -84,8 +83,8 @@ example `cmake -S . -B build/mingw -G "MinGW Makefiles"` (this generator require
 that `sh.exe` is **not** on `PATH`; with Git Bash/MSYS2 on `PATH` use Ninja or
 `-G "MSYS Makefiles"`). `run_suite.py` selects a working generator automatically.
 
-CMake builds with `-O2` and no `-DNDEBUG`, like the Makefile, so results stay
-comparable with earlier runs.
+CMake builds with `-O2` and no `-DNDEBUG`, like the Makefile used before it, so
+results stay comparable with earlier runs.
 
 ## Comparing Windows and Ubuntu
 
@@ -127,57 +126,29 @@ as the hard gate. `workflow_dispatch` accepts a `profile` input for longer runs.
 
 ## Build and Run
 
-Default build:
+Build, test and run with the CMake presets (see above for builds without Ninja):
 
-- Linux/macOS: make
-- Windows (MinGW): mingw32-make
+```bash
+cmake --preset release
+cmake --build --preset release
+ctest --preset release
+build/cmake-release/benchmark --seed 42 --repetitions 5 --max-size 1000
+```
 
-Build benchmark:
+The benchmark writes `results/` in the current directory. On Windows the
+executable is `build\cmake-release\benchmark.exe`. Useful runs:
 
-- Linux/macOS: make bench
-- Windows (MinGW): mingw32-make bench
+- All dataset patterns over explicit sizes:
+  `benchmark --seed 42 --repetitions 5 --sizes 100,1000,10000 --dataset all`
+- Quick smoke run (`--mode quick`) or the full dataset x size matrix
+  (`--mode robust`); flags passed after `--mode` override its defaults
+- Academic profile: `benchmark --seed 42 --repetitions 30 --skip-quadratic-after 10000`,
+  or `python scripts/run_suite.py --profile academic`, which also records the
+  environment
 
-Run benchmark:
-
-- Linux/macOS: make run
-- Windows (MinGW): mingw32-make run
-
-Reduced benchmark:
-
-- Linux/macOS: ./benchmark --seed 42 --repetitions 5 --max-size 1000
-- Windows (MinGW): benchmark.exe --seed 42 --repetitions 5 --max-size 1000
-
-Run all dataset patterns over explicit sizes:
-
-- Linux/macOS: ./benchmark --seed 42 --repetitions 5 --sizes 100,1000,10000 --dataset all
-- Windows (MinGW): benchmark.exe --seed 42 --repetitions 5 --sizes 100,1000,10000 --dataset all
-
-Quick smoke run (`--mode quick`) or the full dataset x size matrix (`--mode robust`):
-
-- Linux/macOS: ./benchmark --mode quick
-- Linux/macOS: ./benchmark --mode robust
-- Windows (MinGW): benchmark.exe --mode quick
-- Windows (MinGW): benchmark.exe --mode robust
-
-Flags passed after `--mode` override its defaults.
-
-Academic benchmark profile:
-
-- Linux/macOS: ./benchmark --seed 42 --repetitions 30 --skip-quadratic-after 10000
-- Windows (MinGW): benchmark.exe --seed 42 --repetitions 30 --skip-quadratic-after 10000
-
-Equivalent Make target:
-
-- Linux/macOS: make academic-bench
-- Windows (MinGW): mingw32-make academic-bench
-
-The benchmark executable is named `./benchmark`.
-
-Run unit tests:
-
-- Linux/macOS: make test
-- Windows (MinGW): mingw32-make test
-- Any OS with CMake: `ctest --test-dir build/cmake-release --output-on-failure`
+Other presets: `debug` (`-O0 -g`), `strict` (extra warnings) and `sanitize`
+(ASan + UBSan; `ctest --preset sanitize` sets `ASAN_OPTIONS=detect_leaks=0`).
+Delete `build/` to start from scratch.
 
 The C tests include **golden counters**: `comparisons`, `swaps` and `movements` for
 every algorithm x dataset at n=100 and n=1000 with seed 42 are pinned in
@@ -187,58 +158,16 @@ the RNG or a generator changed. If that change is intentional, regenerate the ta
 and review the diff. `tests/test_report.py` covers the report statistics and the
 counter cross-check (`python -m unittest discover -s tests -p test_report.py`).
 
-Clean artifacts:
+Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
 
-- Linux/macOS: make clean
-- Windows (MinGW): mingw32-make clean
-
-Rebuild from scratch:
-
-- Linux/macOS: make rebuild
-- Windows (MinGW): mingw32-make rebuild
-
-Debug build:
-
-- Linux/macOS: make DEBUG=1
-- Windows (MinGW): mingw32-make DEBUG=1
-
-Sanitizer test build:
-
-- Linux/macOS: make asan-test
-- Windows (MinGW): set ASAN_OPTIONS=detect_leaks=0 && mingw32-make SANITIZE=1 test
-
-Sanitizer build and test:
-
-- Linux/macOS: make sanitize
-- Windows (MinGW): mingw32-make sanitize
-
-Static analysis:
-
-- Linux/macOS: make lint
-- Windows (MinGW): mingw32-make lint
-
-`make lint` requires `cppcheck` to be installed and available in `PATH`.
-
-Format source files:
-
-- Linux/macOS: make format
-- Windows (MinGW): mingw32-make format
-
-`make format` requires `clang-format` to be installed and available in `PATH`.
-
-Reproducible benchmark run:
-
-- Linux/macOS: make run ARGS="--seed 12345"
-- Windows (MinGW): mingw32-make run ARGS="--seed 12345"
-
-Show make targets:
-
-- Linux/macOS: make help
-- Windows (MinGW): mingw32-make help
+```bash
+cmake --build --preset release --target format
+cmake --build --preset release --target lint
+```
 
 ## Compilation Policy
 
-The Makefile uses strict flags, including:
+Every build uses strict flags, including:
 
 - -std=c17
 - -Wall -Wextra -Wpedantic
@@ -247,8 +176,8 @@ The Makefile uses strict flags, including:
 - -Wstrict-overflow=5 -Wundef
 - -Werror
 
-Build artifacts are isolated by configuration under build/release,
-build/debug, build/sanitize, and strict variants such as build/release-strict.
+Each preset builds in its own directory: build/cmake-release, build/cmake-debug,
+build/cmake-strict and build/cmake-sanitize.
 
 ## Benchmark Output
 
@@ -310,8 +239,7 @@ Use `--seed` to repeat the same input sequence. Each dataset and size is seeded 
 its own, so an input does not depend on which other datasets or sizes run with it.
 The benchmark exits with a non-zero code if a run, validation or output file fails.
 
-- Linux/macOS: make run ARGS="--seed 12345"
-- Windows (MinGW): mingw32-make run ARGS="--seed 12345"
+- `build/cmake-release/benchmark --seed 12345`
 
 The selected seed is written to `results/results.csv` along with the timestamp,
 compiler version, and compilation flags.

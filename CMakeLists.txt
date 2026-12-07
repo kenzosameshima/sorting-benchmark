@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.16)
 project(sorting_benchmark VERSION 1.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
-# Options (mirror the Makefile: DEBUG / STRICT / SANITIZE)
+# Options
 # ---------------------------------------------------------------------------
-option(SB_STRICT "Enable extra warnings (Makefile: STRICT=1)" OFF)
+option(SB_STRICT "Enable extra warnings" OFF)
 option(SB_SANITIZE "Enable AddressSanitizer + UndefinedBehaviorSanitizer" OFF)
 option(SB_WERROR "Treat warnings as errors" ON)
 
@@ -20,7 +20,7 @@ endif()
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS OFF) # -std=c17, not gnu17 (same as the Makefile)
+set(CMAKE_C_EXTENSIONS OFF) # -std=c17, not gnu17
 
 # C++ is used only for the std::sort / std::stable_sort baselines.
 set(CMAKE_CXX_STANDARD 17)
@@ -29,9 +29,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_CXX_FLAGS_RELEASE "-O2")
 set(CMAKE_CXX_FLAGS_DEBUG "-O0 -g")
 
-# The Makefile builds with plain -O2 (no -DNDEBUG). CMake's default Release
-# flags are -O3 -DNDEBUG, which would make new results incomparable with old
-# ones, so pin them explicitly.
+# Results have always been measured with plain -O2 (no -DNDEBUG). CMake's
+# default Release flags are -O3 -DNDEBUG, which would make new results
+# incomparable with old ones, so pin them explicitly.
 set(CMAKE_C_FLAGS_RELEASE "-O2")
 set(CMAKE_C_FLAGS_DEBUG "-O0 -g")
 
@@ -59,7 +59,7 @@ if(SB_SANITIZE)
   set(SB_SANITIZER_FLAGS -fsanitize=address,undefined -fstack-protector-strong)
 endif()
 
-# Flags recorded in the CSV "flags" column, in the same spirit as the Makefile:
+# Flags recorded in the CSV "flags" column:
 # "<std> <opt> <warnings> <sanitizers>" with spaces replaced by underscores.
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
   set(SB_OPT_FLAGS -O0 -g)
@@ -129,6 +129,20 @@ if(Python3_Interpreter_FOUND)
 else()
   message(STATUS "Python 3 not found: report and CLI tests are skipped")
 endif()
+
+# ---------------------------------------------------------------------------
+# Developer tools: cmake --build <dir> --target format | lint
+# ---------------------------------------------------------------------------
+file(GLOB SB_FORMAT_FILES CONFIGURE_DEPENDS
+  include/*.h src/*.c src/*/*.c src/*/*.cpp tests/*.c)
+add_custom_target(format
+  COMMAND clang-format -i ${SB_FORMAT_FILES}
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  COMMENT "clang-format (needs clang-format on PATH)")
+add_custom_target(lint
+  COMMAND cppcheck --enable=all src/ tests/
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  COMMENT "cppcheck (needs cppcheck on PATH)")
 
 message(STATUS "Compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}; flags recorded in CSV: ${SB_FLAGS_STRING}")
