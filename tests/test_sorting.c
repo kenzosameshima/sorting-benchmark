@@ -96,7 +96,7 @@ static int test_validation_rejects_duplicate_ids(void) {
   Image images[] = {
     {0, 1},
     {1, 2},
-    {1, 3}
+    {1, 3},
   };
 
   return !has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])));
@@ -112,7 +112,7 @@ static int test_dataset_generation(void) {
     DATASET_ORGAN_PIPE,
     DATASET_SAWTOOTH,
     DATASET_ZIPF,
-    DATASET_WIDE_RANGE
+    DATASET_WIDE_RANGE,
   };
   Rng rng;
   Image images[128];
@@ -171,7 +171,7 @@ static int test_dataset_export(void) {
   fclose(file);
   remove(path);
 
-  return lines == 6;  /* header + 5 rows */
+  return lines == 6; /* header + 5 rows */
 }
 
 static int almost_equal(double left, double right) {
@@ -422,7 +422,7 @@ int main(void) {
     {"reversed", reversed, (int)(sizeof(reversed) / sizeof(reversed[0]))},
     {"duplicates", duplicates, (int)(sizeof(duplicates) / sizeof(duplicates[0]))},
     {"many_duplicates", many_duplicates, (int)(sizeof(many_duplicates) / sizeof(many_duplicates[0]))},
-    {"mixed", mixed, (int)(sizeof(mixed) / sizeof(mixed[0]))}
+    {"mixed", mixed, (int)(sizeof(mixed) / sizeof(mixed[0]))},
   };
   int failures = 0;
   int num_cases = (int)(sizeof(cases) / sizeof(cases[0]));
