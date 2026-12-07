@@ -31,7 +31,9 @@ TEMPLATE = SCRIPT_DIR / "report_template.html"
 ALGORITHM_ORDER = ["bubble", "selection", "insertion", "quick", "quick_naive", "merge", "heap", "radix", "shell", "qsort", "std_sort", "std_stable_sort"]
 # Library baselines: their counters depend on the platform libc/libstdc++, so they are
 # excluded from the cross-platform counter-equality check (timings are still compared).
-LIBRARY_BASELINES = {"qsort", "std_sort", "std_stable_sort"}
+# results.csv marks them in its library_baseline column; this set is only for CSVs
+# written before that column existed.
+LEGACY_LIBRARY_BASELINES = {"qsort", "std_sort", "std_stable_sort"}
 DATASET_ORDER = ["random", "sorted", "reversed", "nearly_sorted", "few_unique", "organ_pipe", "sawtooth", "zipf", "wide_range"]
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
@@ -144,12 +146,16 @@ def load_run(path: Path) -> dict[str, Any]:
     skipped: dict[tuple[str, str, int], int] = {}
     invalid: dict[tuple[str, str, int], int] = {}
     meta = {"seed": None, "compiler": None, "flags": None}
+    library_baselines: set[str] = set()
     with results_path.open(newline="", encoding="utf-8") as handle:
         for record in csv.DictReader(handle):
             key = (record["algorithm"], record["dataset_type"], int(record["size"]))
             meta["seed"] = meta["seed"] or record["seed"]
             meta["compiler"] = meta["compiler"] or record["compiler"]
             meta["flags"] = meta["flags"] or record["flags"]
+            flag = record.get("library_baseline")
+            if flag == "1" or (flag is None and record["algorithm"] in LEGACY_LIBRARY_BASELINES):
+                library_baselines.add(record["algorithm"])
             status = record["status"]
             if status == "OK":
                 rows.setdefault(key, {})[int(record["rep"])] = {
@@ -166,7 +172,7 @@ def load_run(path: Path) -> dict[str, Any]:
     label = info.get("label") or (path.parent.name if path.is_file() and path.parent.name != "results" else path.name)
     name = info.get("display_name") or label
     return {"path": str(path), "label": label, "name": name, "info": info, "meta": meta,
-            "rows": rows, "skipped": skipped, "invalid": invalid}
+            "rows": rows, "skipped": skipped, "invalid": invalid, "library_baselines": library_baselines}
 
 
 # ---------------------------------------------------------------------------
@@ -220,7 +226,8 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
     return cells
 
 
-def compare_runs(cells_a: dict[str, dict[str, Any]], cells_b: dict[str, dict[str, Any]], rng: random.Random) -> dict[str, Any]:
+def compare_runs(cells_a: dict[str, dict[str, Any]], cells_b: dict[str, dict[str, Any]], rng: random.Random,
+                 library_baselines: set[str]) -> dict[str, Any]:
     """Ratio of B over A (median times) per shared cell, plus exact counter agreement."""
     ratios: dict[str, Any] = {}
     compared = mismatches = 0
@@ -231,7 +238,7 @@ def compare_runs(cells_a: dict[str, dict[str, Any]], cells_b: dict[str, dict[str
         ci = bootstrap_ratio_ci(tb, ta, rng)
         ratio = b["median"] / a["median"] if a["median"] > 0 else None
         shared = sorted(set(a["_counters"]) & set(b["_counters"]))
-        if key.split("|", 1)[0] in LIBRARY_BASELINES:
+        if key.split("|", 1)[0] in library_baselines:
             shared = []
         equal = all(a["_counters"][r] == b["_counters"][r] for r in shared) if shared else None
         if shared:
@@ -302,7 +309,8 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         for j in range(len(runs)):
             if i == j:
                 continue
-            result = compare_runs(aggregated[i], aggregated[j], rng)
+            result = compare_runs(aggregated[i], aggregated[j], rng,
+                                  runs[i]["library_baselines"] | runs[j]["library_baselines"])
             cross[f"{i}>{j}"] = result["cells"]
             if i < j:
                 counter_checks.append({

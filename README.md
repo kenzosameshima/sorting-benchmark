@@ -327,6 +327,9 @@ Algorithms are registered once in `src/sorting/registry.c` through
 - `is_quadratic`: enables skip policy for expensive sizes
 - `is_stable`: used by tests that validate stable algorithms
 - `needs_temp_buffer`: documents algorithms such as merge sort
+- `is_library_baseline`: written to the `library_baseline` column of `results.csv`;
+  the report skips the cross-platform counter check for these, because their
+  counters depend on the platform's libc/libstdc++
 
 Both the benchmark runner and the test suite call `get_sort_algorithms()`.
 Adding an algorithm should require one sorting implementation, one adapter entry

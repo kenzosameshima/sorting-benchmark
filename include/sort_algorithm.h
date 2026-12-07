@@ -17,6 +17,7 @@ typedef struct {
   int is_quadratic;
   int is_stable;
   int needs_temp_buffer;
+  int is_library_baseline;
 } SortAlgorithm;
 
 const SortAlgorithm *get_sort_algorithms(size_t *count);
