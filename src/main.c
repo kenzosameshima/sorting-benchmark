@@ -38,14 +38,18 @@ static void print_usage(const char *program) {
           "Usage: %s [--mode quick|robust] [--seed NUMBER] [--repetitions N] "
           "[--max-size N] [--skip-quadratic-after N] [--dataset TYPE] "
           "[--sizes A,B,C] [--dump-dataset DIR]\n"
-          "Datasets: random, sorted, reversed, nearly_sorted, few_unique, "
-          "organ_pipe, sawtooth, zipf, wide_range, all\n"
-          "--dump-dataset DIR: write each dataset's first repetition to "
-          "DIR/<dataset>_<n>.csv (id,size).\n"
-          "--mode quick: random dataset only, small sizes, fast smoke run.\n"
-          "--mode robust: all dataset types, full size range.\n"
-          "Flags passed after --mode override its defaults.\n",
+          "Datasets:",
           program);
+  for (int i = DATASET_RANDOM; i <= DATASET_ALL; i++) {
+    fprintf(stderr, " %s", dataset_type_name((DatasetType)i));
+  }
+  fputs("\n"
+        "--dump-dataset DIR: write each dataset's first repetition to "
+        "DIR/<dataset>_<n>.csv (id,size).\n"
+        "--mode quick: random dataset only, small sizes, fast smoke run.\n"
+        "--mode robust: all dataset types, full size range.\n"
+        "Flags passed after --mode override its defaults.\n",
+        stderr);
 }
 
 static int parse_sizes_arg(const char *value, int sizes[], int *size_count) {
