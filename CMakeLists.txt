@@ -131,7 +131,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# Developer tools: cmake --build <dir> --target format | lint
+# Developer tools: cmake --build <dir> --target format | format-check | lint
 # ---------------------------------------------------------------------------
 file(GLOB SB_FORMAT_FILES CONFIGURE_DEPENDS
   include/*.h src/*.c src/*/*.c src/*/*.cpp tests/*.c)
@@ -139,6 +139,11 @@ add_custom_target(format
   COMMAND clang-format -i ${SB_FORMAT_FILES}
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "clang-format (needs clang-format on PATH)")
+# Fails, listing the offending lines, if any file differs from .clang-format. CI runs it.
+add_custom_target(format-check
+  COMMAND clang-format --dry-run --Werror ${SB_FORMAT_FILES}
+  WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+  COMMENT "clang-format check (needs clang-format on PATH)")
 # Without -Iinclude cppcheck misses the project's types and reports every
 # #include as missing; system headers are not needed for its analysis.
 # --inline-suppr honours "// cppcheck-suppress <id>" comments, each with its reason.
