@@ -122,8 +122,9 @@ def bootstrap_ratio_ci(a: list[float], b: list[float], rng: random.Random) -> tu
     for _ in range(BOOTSTRAP_ROUNDS):
         ma = statistics.median(rng.choices(a, k=len(a)))
         mb = statistics.median(rng.choices(b, k=len(b)))
-        if mb > 0:
-            ratios.append(ma / mb)
+        if mb <= 0:
+            return None  # a zero median (timer too coarse for this cell) makes the ratio unbounded
+        ratios.append(ma / mb)
     ratios.sort()
     return percentile(ratios, 0.025), percentile(ratios, 0.975)
 
