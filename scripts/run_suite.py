@@ -52,9 +52,7 @@ PROFILES: dict[str, dict[str, Any]] = {
 def run_capture(cmd: list[str], cwd: Path | None = None, timeout: float = 20.0) -> str | None:
     """Run a short command and return stripped stdout, or None on any failure."""
     try:
-        proc = subprocess.run(
-            cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False
-        )
+        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -94,9 +92,7 @@ def cpu_model() -> str | None:
         try:
             import winreg
 
-            key = winreg.OpenKey(
-                winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
-            )
+            key = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0")
             value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
             return str(value).strip()
         except OSError:
@@ -251,7 +247,11 @@ def choose_pin_cpu(mode: str) -> tuple[int | None, str]:
             candidates = [logical for _, logical in sorted(firsts.items())]
             pick = next((c for c in candidates if c != 0), candidates[0])
             hybrid = len({eff for _, _, eff in cpus}) > 1
-            why = "first thread of a performance core (hybrid CPU: avoids E-cores)" if hybrid else "first thread of a core, skipping CPU 0"
+            why = (
+                "first thread of a performance core (hybrid CPU: avoids E-cores)"
+                if hybrid
+                else "first thread of a core, skipping CPU 0"
+            )
             return pick, why
         return None, "could not read CPU topology; pinning skipped (use --pin N)"
 
@@ -388,11 +388,16 @@ def main() -> int:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     bench_args = [
-        "--seed", str(args.seed),
-        "--repetitions", str(profile["repetitions"]),
-        "--sizes", str(profile["sizes"]),
-        "--dataset", str(profile["dataset"]),
-        "--skip-quadratic-after", str(profile["skip_quadratic_after"]),
+        "--seed",
+        str(args.seed),
+        "--repetitions",
+        str(profile["repetitions"]),
+        "--sizes",
+        str(profile["sizes"]),
+        "--dataset",
+        str(profile["dataset"]),
+        "--skip-quadratic-after",
+        str(profile["skip_quadratic_after"]),
     ]
 
     pin_cpu, pin_reason = choose_pin_cpu(args.pin)
@@ -436,6 +441,7 @@ def main() -> int:
             popen_kwargs["creationflags"] = subprocess.HIGH_PRIORITY_CLASS  # type: ignore[attr-defined]
             priority_note = "HIGH_PRIORITY_CLASS"
     else:
+
         def prepare_child() -> None:
             if pin_cpu is not None:
                 os.sched_setaffinity(0, {pin_cpu})

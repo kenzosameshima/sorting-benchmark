@@ -20,7 +20,10 @@ class BenchmarkCliTest(unittest.TestCase):
     def run_benchmark(self, *args):
         return subprocess.run(
             [BENCHMARK, "--seed", "42", "--repetitions", "1", *args],
-            cwd=self.tmp, capture_output=True, text=True, check=False,
+            cwd=self.tmp,
+            capture_output=True,
+            text=True,
+            check=False,
         )
 
     def test_seed_reproduces_dataset_whatever_else_runs(self):
@@ -40,9 +43,7 @@ class BenchmarkCliTest(unittest.TestCase):
         with open(self.tmp / "results" / "summary.csv", newline="") as file:
             summary = list(csv.DictReader(file))
 
-        self.assertEqual(
-            [row["rep"] for row in runs], ["1"] * len(summary) + ["2"] * len(summary)
-        )
+        self.assertEqual([row["rep"] for row in runs], ["1"] * len(summary) + ["2"] * len(summary))
         self.assertEqual({row["repetitions"] for row in summary}, {"2"})
 
     def test_results_mark_library_baselines(self):
