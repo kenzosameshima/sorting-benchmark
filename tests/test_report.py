@@ -112,6 +112,19 @@ class ReportTests(unittest.TestCase):
         self.assertTrue(ratio["significant"])  # CI of a pure 2x scaling excludes 1
         self.assertTrue(ratio["counters_equal"])
 
+    def test_zero_times_give_no_ratio_but_counters_are_still_checked(self) -> None:
+        # A coarse timer (1 us on macOS) records 0 for very fast cells.
+        zero = [{**row, "time": "0.000000000"} for row in make_rows()]
+        a = write_run(self.tmp / "a", zero, "a")
+        b = write_run(self.tmp / "b", make_rows(), "b")
+        payload = self.payload(a, b)
+        self.assertEqual(payload["counter_checks"][0]["mismatches"], 0)
+        ratio = payload["cross"]["0>1"]["quick|random|100"]
+        self.assertIsNone(ratio["ratio"])
+        self.assertIsNone(ratio["lo"])
+        self.assertIsNone(ratio["hi"])
+        self.assertFalse(ratio["significant"])
+
     def test_counter_divergence_is_reported(self) -> None:
         a = write_run(self.tmp / "a", make_rows(), "a")
         b = write_run(self.tmp / "b", make_rows(comparisons_shift=1), "b")
