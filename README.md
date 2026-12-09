@@ -46,7 +46,8 @@ reporting.
 - GCC or Clang with C17 and C++17 support (`gcc`+`g++` or `clang`+`clang++`) (MinGW/MSYS2 UCRT64 on Windows; MSVC is not supported)
 - CMake 3.16+ and Ninja (recommended), or a Makefiles generator
 - Python 3.8+ for `scripts/run_suite.py` and `scripts/build_report.py` (standard library only)
-- clang-format for the `format` target, cppcheck for the `lint` target (optional)
+- clang-format for the `format` target, cppcheck for the `lint` target, ruff for the
+  Python scripts (optional)
 
 ## Recommended Workflow (CMake + run_suite)
 
@@ -117,6 +118,8 @@ Known limitations of the time measurements (also stated in the report):
 
 - `format`: fails if any C/C++ source differs from `.clang-format` (clang-format 19.1.5)
 - `lint`: fails on any cppcheck finding (cppcheck 2.13 from Ubuntu 24.04)
+- `python-lint`: fails on any ruff finding or unformatted file in `scripts/` and
+  `tests/` (ruff 0.17.6)
 - `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan)
   and Windows (MSYS2 UCRT64 gcc): build with `-Werror`, then `ctest`
 - `benchmark`: `run_suite.py` on Ubuntu and Windows with the same seed
@@ -180,6 +183,14 @@ findings.
 CI pins clang-format 19.1.5, since other major versions format slightly differently.
 Install the same one with `pip install clang-format==19.1.5` (or
 `uv tool install clang-format==19.1.5`).
+
+The Python scripts and tests use ruff, configured in `ruff.toml`. CI pins ruff
+0.17.6 (`pip install ruff==0.17.6` or `uv tool install ruff==0.17.6`):
+
+```bash
+ruff check scripts tests         # what CI runs; --fix applies safe fixes
+ruff format --check scripts tests  # what CI runs; drop --check to rewrite
+```
 
 ## Compilation Policy
 

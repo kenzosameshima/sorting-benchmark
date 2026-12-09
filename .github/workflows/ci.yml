@@ -58,6 +58,27 @@ jobs:
           cmake -S . -B build/lint
           cmake --build build/lint --target lint
 
+  # Python scripts and tests must pass ruff (lint and format, settings in
+  # ruff.toml). Pinned because new ruff versions add rules and change formatting.
+  python-lint:
+    name: python-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: python -m pip install ruff==0.17.6
+
+      - name: Lint
+        run: ruff check scripts tests
+
+      - name: Check formatting
+        run: ruff format --check scripts tests
+
   # Build with strict warnings as errors and run unit + golden-counter tests on
   # every supported OS/compiler/option combination.
   build-test:
