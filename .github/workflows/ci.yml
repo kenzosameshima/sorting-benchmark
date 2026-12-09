@@ -94,6 +94,8 @@ jobs:
           - { name: linux-clang-strict, os: ubuntu-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
           - { name: linux-gcc-asan-ubsan, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "-DSB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
           - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}", cmake_args: "" }
+          # Strict is a superset of the default warnings, so one macOS job covers both.
+          - { name: macos-clang-strict, os: macos-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -115,6 +117,10 @@ jobs:
       - name: Install Ninja
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Install Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
 
       - name: Configure
         run: cmake -S . -B build/ci -G Ninja -DCMAKE_C_COMPILER=${{ matrix.cc }} ${{ matrix.cmake_args }}
@@ -138,8 +144,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, shell: bash }
-          - { name: windows-gcc, os: windows-latest, shell: "msys2 {0}" }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, shell: bash }
+          - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}" }
+          - { name: macos-clang, os: macos-latest, cc: clang, shell: bash }
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -162,12 +169,22 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y ninja-build
 
+      - name: Install Ninja
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # macOS runners have python3 but not always a "python" command.
+      - uses: actions/setup-python@v7
+        if: runner.os == 'macOS'
+        with:
+          python-version: "3.12"
+
       - name: Build, test and run the benchmark
         run: >-
           python scripts/run_suite.py
           --profile ${{ github.event.inputs.profile || 'smoke' }}
           --label ${{ matrix.name }}
-          --cc gcc
+          --cc ${{ matrix.cc }}
           --pin none
 
       - name: Upload run

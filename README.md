@@ -37,7 +37,7 @@ reporting.
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
 - CMakeLists.txt, CMakePresets.json: build system
-- .github/workflows/ci.yml: CI on Ubuntu and Windows
+- .github/workflows/ci.yml: CI on Ubuntu, Windows and macOS
 - results/: generated CSV output of a direct `./benchmark` run
 - runs/: one directory per `run_suite.py` run (CSV, `run_info.json`, log; git-ignored)
 
@@ -120,11 +120,13 @@ Known limitations of the time measurements (also stated in the report):
 - `lint`: fails on any cppcheck finding (cppcheck 2.13 from Ubuntu 24.04)
 - `python-lint`: fails on any ruff finding or unformatted file in `scripts/` and
   `tests/` (ruff 0.17.6)
-- `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan)
-  and Windows (MSYS2 UCRT64 gcc): build with `-Werror`, then `ctest`
-- `benchmark`: `run_suite.py` on Ubuntu and Windows with the same seed
+- `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan),
+  Windows (MSYS2 UCRT64 gcc) and macOS (Apple clang with `SB_STRICT`, Apple Silicon):
+  build with `-Werror`, then `ctest`
+- `benchmark`: `run_suite.py` on Ubuntu (gcc), Windows (gcc) and macOS (clang) with
+  the same seed
 - `compare`: builds the cross-platform report, publishes it as an artifact and in the
-  job summary, and **fails if counters differ between the two OSes**
+  job summary, and **fails if counters differ between the three OSes**
 
 Timings on shared runners are noisy; treat them as indicative and the counter check
 as the hard gate. `workflow_dispatch` accepts a `profile` input for longer runs.
@@ -159,7 +161,7 @@ The C tests include **golden counters**: `comparisons`, `swaps` and `movements` 
 every algorithm x dataset at n=100 and n=1000 with seed 42 are pinned in
 `tests/test_sorting.c`, except the library baselines, whose counters depend on the
 platform's libc/libstdc++. They are deterministic and identical across operating
-systems and compilers; CI checks them on MinGW gcc, Ubuntu gcc and clang. A failure
+systems and compilers; CI checks them on MinGW gcc, Ubuntu gcc and clang, and macOS Apple clang. A failure
 means an algorithm, a counter, the RNG or a generator changed. If that change is
 intentional, run `test_sorting --print-golden`, paste its output over the
 `golden_counters` table and review the diff. A test also fails when an algorithm or
