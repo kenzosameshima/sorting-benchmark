@@ -12,14 +12,28 @@ from pathlib import Path
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
-import build_report as br  # noqa: E402
+import build_report as br
 
-HEADER = ["algorithm", "size", "rep", "seed", "dataset_type", "timestamp", "compiler", "flags",
-          "status", "time", "comparisons", "swaps", "movements"]
+HEADER = [
+    "algorithm",
+    "size",
+    "rep",
+    "seed",
+    "dataset_type",
+    "timestamp",
+    "compiler",
+    "flags",
+    "status",
+    "time",
+    "comparisons",
+    "swaps",
+    "movements",
+]
 
 
-def write_run(directory: Path, rows: list[dict], label: str = "run", info: dict | None = None,
-              header: list[str] = HEADER) -> Path:
+def write_run(
+    directory: Path, rows: list[dict], label: str = "run", info: dict | None = None, header: list[str] = HEADER
+) -> Path:
     (directory / "results").mkdir(parents=True, exist_ok=True)
     with (directory / "results" / "results.csv").open("w", newline="", encoding="utf-8") as handle:
         writer = csv.DictWriter(handle, fieldnames=header)
@@ -35,11 +49,18 @@ def make_rows(scale: float = 1.0, comparisons_shift: int = 0) -> list[dict]:
     rows = []
     for algorithm, base in (("quick", 1.0), ("bubble", 4.0)):
         for rep in range(1, 7):
-            rows.append({
-                "algorithm": algorithm, "size": 100, "rep": rep, "dataset_type": "random",
-                "time": f"{base * scale * (1 + rep * 0.01):.9f}",
-                "comparisons": 1000 + rep + comparisons_shift, "swaps": 10 * rep, "movements": 30 * rep,
-            })
+            rows.append(
+                {
+                    "algorithm": algorithm,
+                    "size": 100,
+                    "rep": rep,
+                    "dataset_type": "random",
+                    "time": f"{base * scale * (1 + rep * 0.01):.9f}",
+                    "comparisons": 1000 + rep + comparisons_shift,
+                    "swaps": 10 * rep,
+                    "movements": 30 * rep,
+                }
+            )
     return rows
 
 
@@ -100,19 +121,42 @@ class ReportTests(unittest.TestCase):
 
     def test_library_baseline_counter_divergence_is_ignored(self) -> None:
         def rows(shift: int) -> list[dict]:
-            return [{"algorithm": "qsort", "size": 100, "rep": rep, "dataset_type": "random",
-                     "time": "0.001", "comparisons": 500 + shift, "swaps": 0, "movements": 0}
-                    for rep in range(1, 7)]
+            return [
+                {
+                    "algorithm": "qsort",
+                    "size": 100,
+                    "rep": rep,
+                    "dataset_type": "random",
+                    "time": "0.001",
+                    "comparisons": 500 + shift,
+                    "swaps": 0,
+                    "movements": 0,
+                }
+                for rep in range(1, 7)
+            ]
+
         a = write_run(self.tmp / "a", rows(0), "a")
         b = write_run(self.tmp / "b", rows(7), "b")
         self.assertEqual(self.payload(a, b)["counter_checks"][0]["mismatches"], 0)
 
     def test_library_baseline_column_marks_any_algorithm(self) -> None:
         def rows(shift: int) -> list[dict]:
-            return [{"algorithm": algorithm, "size": 100, "rep": rep, "dataset_type": "random",
-                     "time": "0.001", "comparisons": 500 + shift, "swaps": 0, "movements": 0,
-                     "library_baseline": flag}
-                    for algorithm, flag in (("new_lib_sort", 1), ("quick", 0)) for rep in range(1, 7)]
+            return [
+                {
+                    "algorithm": algorithm,
+                    "size": 100,
+                    "rep": rep,
+                    "dataset_type": "random",
+                    "time": "0.001",
+                    "comparisons": 500 + shift,
+                    "swaps": 0,
+                    "movements": 0,
+                    "library_baseline": flag,
+                }
+                for algorithm, flag in (("new_lib_sort", 1), ("quick", 0))
+                for rep in range(1, 7)
+            ]
+
         header = HEADER + ["library_baseline"]
         a = write_run(self.tmp / "a", rows(0), "a", header=header)
         b = write_run(self.tmp / "b", rows(7), "b", header=header)

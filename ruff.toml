@@ -1,0 +1,4 @@
+# Lint and format settings for scripts/ and tests/. CI runs `ruff check` and
+# `ruff format --check` with the version pinned in .github/workflows/ci.yml.
+line-length = 120
+target-version = "py38"  # README promises Python 3.8+

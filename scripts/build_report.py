@@ -28,13 +28,36 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEMPLATE = SCRIPT_DIR / "report_template.html"
 
-ALGORITHM_ORDER = ["bubble", "selection", "insertion", "quick", "quick_naive", "merge", "heap", "radix", "shell", "qsort", "std_sort", "std_stable_sort"]
+ALGORITHM_ORDER = [
+    "bubble",
+    "selection",
+    "insertion",
+    "quick",
+    "quick_naive",
+    "merge",
+    "heap",
+    "radix",
+    "shell",
+    "qsort",
+    "std_sort",
+    "std_stable_sort",
+]
 # Library baselines: their counters depend on the platform libc/libstdc++, so they are
 # excluded from the cross-platform counter-equality check (timings are still compared).
 # results.csv marks them in its library_baseline column; this set is only for CSVs
 # written before that column existed.
 LEGACY_LIBRARY_BASELINES = {"qsort", "std_sort", "std_stable_sort"}
-DATASET_ORDER = ["random", "sorted", "reversed", "nearly_sorted", "few_unique", "organ_pipe", "sawtooth", "zipf", "wide_range"]
+DATASET_ORDER = [
+    "random",
+    "sorted",
+    "reversed",
+    "nearly_sorted",
+    "few_unique",
+    "organ_pipe",
+    "sawtooth",
+    "zipf",
+    "wide_range",
+]
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
 FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
@@ -44,11 +67,13 @@ MIN_REPS_WARN = 10
 # ---------------------------------------------------------------------------
 # statistics
 # ---------------------------------------------------------------------------
-_T975 = [
+# fmt: off
+_T975 = [  # ten degrees of freedom per row, kept as a table
     12.706, 4.303, 3.182, 2.776, 2.571, 2.447, 2.365, 2.306, 2.262, 2.228,
     2.201, 2.179, 2.160, 2.145, 2.131, 2.120, 2.110, 2.101, 2.093, 2.086,
     2.080, 2.074, 2.069, 2.064, 2.060, 2.056, 2.052, 2.048, 2.045, 2.042,
 ]
+# fmt: on
 
 
 def t_critical(df: int) -> float:
@@ -64,7 +89,7 @@ def percentile(sorted_values: list[float], q: float) -> float:
     if len(sorted_values) == 1:
         return sorted_values[0]
     position = q * (len(sorted_values) - 1)
-    low = int(math.floor(position))
+    low = math.floor(position)
     high = min(low + 1, len(sorted_values) - 1)
     return sorted_values[low] + (sorted_values[high] - sorted_values[low]) * (position - low)
 
@@ -171,8 +196,17 @@ def load_run(path: Path) -> dict[str, Any]:
 
     label = info.get("label") or (path.parent.name if path.is_file() and path.parent.name != "results" else path.name)
     name = info.get("display_name") or label
-    return {"path": str(path), "label": label, "name": name, "info": info, "meta": meta,
-            "rows": rows, "skipped": skipped, "invalid": invalid, "library_baselines": library_baselines}
+    return {
+        "path": str(path),
+        "label": label,
+        "name": name,
+        "info": info,
+        "meta": meta,
+        "rows": rows,
+        "skipped": skipped,
+        "invalid": invalid,
+        "library_baselines": library_baselines,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +233,9 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
         counters = {name: [reps[r][name] for r in ordered_reps] for name in ("comparisons", "swaps", "movements")}
         key = (algorithm, dataset, size)
         cell: dict[str, Any] = {
-            "algorithm": algorithm, "dataset": dataset, "size": size,
+            "algorithm": algorithm,
+            "dataset": dataset,
+            "size": size,
             **stats,
             "first_ratio": first_ratio,
             "skipped": run["skipped"].get(key, 0),
@@ -218,16 +254,26 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
         cell["vs_baseline"] = None
         if base is None:
             continue
-        ratios = [t / base["_times"][r] for r, t in cell["_times"].items() if r in base["_times"] and base["_times"][r] > 0]
+        ratios = [
+            t / base["_times"][r] for r, t in cell["_times"].items() if r in base["_times"] and base["_times"][r] > 0
+        ]
         if not ratios:
             continue
         ci = bootstrap_paired_ci(ratios, rng) if cell is not base else (1.0, 1.0)
-        cell["vs_baseline"] = {"ratio": statistics.median(ratios), "lo": ci[0] if ci else None, "hi": ci[1] if ci else None}
+        cell["vs_baseline"] = {
+            "ratio": statistics.median(ratios),
+            "lo": ci[0] if ci else None,
+            "hi": ci[1] if ci else None,
+        }
     return cells
 
 
-def compare_runs(cells_a: dict[str, dict[str, Any]], cells_b: dict[str, dict[str, Any]], rng: random.Random,
-                 library_baselines: set[str]) -> dict[str, Any]:
+def compare_runs(
+    cells_a: dict[str, dict[str, Any]],
+    cells_b: dict[str, dict[str, Any]],
+    rng: random.Random,
+    library_baselines: set[str],
+) -> dict[str, Any]:
     """Ratio of B over A (median times) per shared cell, plus exact counter agreement."""
     ratios: dict[str, Any] = {}
     compared = mismatches = 0
@@ -299,8 +345,12 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
     unique_names(runs)
     aggregated = [aggregate_run(run, baseline, rng) for run in runs]
 
-    algorithms = sorted({c["algorithm"] for cells in aggregated for c in cells.values()}, key=lambda a: sort_key(a, ALGORITHM_ORDER))
-    datasets = sorted({c["dataset"] for cells in aggregated for c in cells.values()}, key=lambda d: sort_key(d, DATASET_ORDER))
+    algorithms = sorted(
+        {c["algorithm"] for cells in aggregated for c in cells.values()}, key=lambda a: sort_key(a, ALGORITHM_ORDER)
+    )
+    datasets = sorted(
+        {c["dataset"] for cells in aggregated for c in cells.values()}, key=lambda d: sort_key(d, DATASET_ORDER)
+    )
     sizes = sorted({c["size"] for cells in aggregated for c in cells.values()})
 
     cross: dict[str, Any] = {}
@@ -309,35 +359,47 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         for j in range(len(runs)):
             if i == j:
                 continue
-            result = compare_runs(aggregated[i], aggregated[j], rng,
-                                  runs[i]["library_baselines"] | runs[j]["library_baselines"])
+            result = compare_runs(
+                aggregated[i], aggregated[j], rng, runs[i]["library_baselines"] | runs[j]["library_baselines"]
+            )
             cross[f"{i}>{j}"] = result["cells"]
             if i < j:
-                counter_checks.append({
-                    "a": i, "b": j,
-                    "compared": result["counter_rows_compared"],
-                    "mismatches": result["counter_mismatches"],
-                    "examples": result["examples"],
-                })
+                counter_checks.append(
+                    {
+                        "a": i,
+                        "b": j,
+                        "compared": result["counter_rows_compared"],
+                        "mismatches": result["counter_mismatches"],
+                        "examples": result["examples"],
+                    }
+                )
 
     global_warnings: list[str] = []
     if len(runs) > 1:
         seeds = {r["meta"]["seed"] for r in runs}
         if len(seeds) > 1:
-            global_warnings.append(f"Runs used different seeds ({', '.join(sorted(str(s) for s in seeds))}): counters and datasets are not comparable.")
+            global_warnings.append(
+                f"Runs used different seeds ({', '.join(sorted(str(s) for s in seeds))}): counters and datasets are not comparable."
+            )
         compilers = {(r["info"].get("compiler", {}) or {}).get("banner") or r["meta"]["compiler"] for r in runs}
         if len(compilers) > 1:
-            global_warnings.append("Runs used different compilers: time ratios mix OS effects with compiler/codegen effects.")
+            global_warnings.append(
+                "Runs used different compilers: time ratios mix OS effects with compiler/codegen effects."
+            )
         flags = {r["meta"]["flags"] for r in runs}
         if len(flags) > 1:
             global_warnings.append("Runs were built with different compilation flags.")
         systems = {(r["info"].get("system", {}) or {}).get("cpu_model") for r in runs}
         if len(systems) > 1:
-            global_warnings.append("Runs come from different CPUs: absolute times are not comparable, only relative shapes are.")
+            global_warnings.append(
+                "Runs come from different CPUs: absolute times are not comparable, only relative shapes are."
+            )
 
     return {
         "title": title,
-        "baseline": baseline if any(baseline in {c["algorithm"] for c in cells.values()} for cells in aggregated) else None,
+        "baseline": baseline
+        if any(baseline in {c["algorithm"] for c in cells.values()} for cells in aggregated)
+        else None,
         "algorithms": algorithms,
         "datasets": datasets,
         "sizes": sizes,
@@ -373,11 +435,18 @@ def _escape(text: str) -> str:
 
 
 def render_markdown(payload: dict[str, Any]) -> str:
-    lines = [f"## {payload['title']}", "", "| Run | CPU | OS | Compiler | Pinned CPU | Commit |", "|---|---|---|---|---|---|"]
+    lines = [
+        f"## {payload['title']}",
+        "",
+        "| Run | CPU | OS | Compiler | Pinned CPU | Commit |",
+        "|---|---|---|---|---|---|",
+    ]
     for run in payload["runs"]:
         info = run["info"]
         system, compiler = info.get("system", {}), info.get("compiler", {})
-        commit = (info.get("git", {}).get("commit") or "")[:8] + (" (dirty)" if info.get("git", {}).get("dirty") else "")
+        commit = (info.get("git", {}).get("commit") or "")[:8] + (
+            " (dirty)" if info.get("git", {}).get("dirty") else ""
+        )
         lines.append(
             f"| {run['name']} | {system.get('cpu_model', '?')} | {system.get('os', '?')} | "
             f"{compiler.get('banner') or run['csv'].get('compiler') or '?'} | {info.get('pinning', {}).get('cpu', '-')} | {commit or '-'} |"
@@ -388,7 +457,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
     for check in payload["counter_checks"]:
         a, b = payload["runs"][check["a"]]["name"], payload["runs"][check["b"]]["name"]
         status = "OK" if check["mismatches"] == 0 and check["compared"] > 0 else "MISMATCH"
-        lines.append(f"- **{status}** counters `{a}` vs `{b}`: {check['compared']} repetitions compared, {check['mismatches']} mismatches")
+        lines.append(
+            f"- **{status}** counters `{a}` vs `{b}`: {check['compared']} repetitions compared, {check['mismatches']} mismatches"
+        )
         lines += [f"  - {example}" for example in check["examples"]]
     for run in payload["runs"]:
         if run["invalid_rows"]:
@@ -401,13 +472,24 @@ def render_markdown(payload: dict[str, Any]) -> str:
         i, j = (int(x) for x in key.split(">"))
         if i != 0:
             continue
-        lines += ["", f"### Median time ratio: {payload['runs'][j]['name']} / {payload['runs'][0]['name']}", "",
-                  "| Algorithm | Median ratio over cells (size >= 1000) | Cells | Significant |", "|---|---|---|---|"]
+        lines += [
+            "",
+            f"### Median time ratio: {payload['runs'][j]['name']} / {payload['runs'][0]['name']}",
+            "",
+            "| Algorithm | Median ratio over cells (size >= 1000) | Cells | Significant |",
+            "|---|---|---|---|",
+        ]
         for algorithm in payload["algorithms"]:
-            picked = [v for k, v in cells.items() if k.startswith(algorithm + "|") and int(k.rsplit("|", 1)[1]) >= 1000 and v["ratio"]]
+            picked = [
+                v
+                for k, v in cells.items()
+                if k.startswith(algorithm + "|") and int(k.rsplit("|", 1)[1]) >= 1000 and v["ratio"]
+            ]
             if picked:
                 significant = sum(1 for v in picked if v["significant"])
-                lines.append(f"| {algorithm} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {significant} |")
+                lines.append(
+                    f"| {algorithm} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {significant} |"
+                )
         lines.append("")
     lines += ["_Times include the cost of the operation counters (instrumentation) inside the timed region._", ""]
     return "\n".join(lines)
@@ -415,13 +497,18 @@ def render_markdown(payload: dict[str, Any]) -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("inputs", nargs="+", type=Path, help="run directories, results/ directories or results.csv files")
+    parser.add_argument(
+        "inputs", nargs="+", type=Path, help="run directories, results/ directories or results.csv files"
+    )
     parser.add_argument("-o", "--output", type=Path, default=Path("report.html"))
     parser.add_argument("--markdown", type=Path, help="also write a Markdown summary (useful for CI job summaries)")
     parser.add_argument("--title", default="Sorting benchmark report")
     parser.add_argument("--baseline", default="quick", help="algorithm used for paired speedup ratios (default: quick)")
-    parser.add_argument("--fail-on-mismatch", action="store_true",
-                        help="exit with status 3 if counters differ across runs or any repetition was INVALID")
+    parser.add_argument(
+        "--fail-on-mismatch",
+        action="store_true",
+        help="exit with status 3 if counters differ across runs or any repetition was INVALID",
+    )
     args = parser.parse_args()
 
     runs = [load_run(path) for path in args.inputs]
@@ -435,7 +522,9 @@ def main() -> int:
         args.markdown.write_text(render_markdown(payload), encoding="utf-8", newline="\n")
         print(f"markdown written: {args.markdown}")
 
-    problems = any(c["mismatches"] for c in payload["counter_checks"]) or any(r["invalid_rows"] for r in payload["runs"])
+    problems = any(c["mismatches"] for c in payload["counter_checks"]) or any(
+        r["invalid_rows"] for r in payload["runs"]
+    )
     for check in payload["counter_checks"]:
         if check["mismatches"]:
             print(f"COUNTER MISMATCH: {check['mismatches']} of {check['compared']} repetitions differ", file=sys.stderr)
