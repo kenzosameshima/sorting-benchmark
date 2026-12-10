@@ -11,6 +11,8 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach_time.h>
 #endif
 
 #include "csv_writer.h"
@@ -45,6 +47,15 @@ static double now_seconds(void) {
 
   QueryPerformanceCounter(&counter);
   return (double)counter.QuadPart / (double)frequency.QuadPart;
+#elif defined(__APPLE__)
+  static mach_timebase_info_data_t timebase;
+
+  if (timebase.denom == 0U) {
+    mach_timebase_info(&timebase);
+  }
+
+  return (double)mach_absolute_time() * (double)timebase.numer / (double)timebase.denom /
+         1000000000.0;
 #else
   struct timespec ts;
 
