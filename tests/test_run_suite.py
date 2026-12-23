@@ -132,15 +132,19 @@ class MainTests(unittest.TestCase):
         cache = f"CMAKE_C_COMPILER:FILEPATH={cc}\nCMAKE_CXX_COMPILER:FILEPATH={cxx}\n"
         (self.build_dir / "CMakeCache.txt").write_text(cache, encoding="utf-8")
 
-    def run_main(self) -> dict:
-        """Run main() on the prepared build directory and return the run_info.json it wrote."""
+    def main(self, *options: str) -> int:
+        """Run main() on the prepared build directory; later options override the defaults given here."""
         argv = ["run_suite.py", "--skip-build", "--skip-tests", "--pin", "none", "--no-priority"]
-        argv += ["--build-dir", str(self.build_dir), "--out", str(self.tmp / "runs"), "--label", "x"]
+        argv += ["--build-dir", str(self.build_dir), "--out", str(self.tmp / "runs"), *options]
         fake_programs = mock.patch.object(subprocess, "Popen", self.popen)
         self.stderr = io.StringIO()
         quiet, errors = contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.stderr)
         with mock.patch.object(sys, "argv", argv), fake_programs, quiet, errors:
-            self.assertEqual(rs.main(), 0)
+            return rs.main()
+
+    def run_main(self) -> dict:
+        """Run main() successfully and return the run_info.json it wrote."""
+        self.assertEqual(self.main("--label", "x", "--force"), 0)
         return json.loads((self.tmp / "runs" / "x" / "run_info.json").read_text(encoding="utf-8"))
 
     def test_run_info_is_written_with_lf_on_python_38(self) -> None:
@@ -170,6 +174,80 @@ class MainTests(unittest.TestCase):
                 self.use_compilers(cc, cxx)
                 self.run_main()
                 self.assertEqual("warning" in self.stderr.getvalue(), mixed)
+
+    def test_existing_run_is_kept_unless_forced(self) -> None:
+        self.assertEqual(self.main("--label", "x"), 0)
+        info = self.tmp / "runs" / "x" / "run_info.json"
+        info.write_text("precious", encoding="utf-8")
+        with mock.patch.object(rs, "build") as build:
+            self.assertEqual(self.main("--label", "x"), 2)
+        build.assert_not_called()
+        self.assertEqual(info.read_text(encoding="utf-8"), "precious")
+        self.assertIn("--force", self.stderr.getvalue())
+        self.assertEqual(self.main("--label", "x", "--force"), 0)
+        self.assertNotEqual(info.read_text(encoding="utf-8"), "precious")
+
+    def test_empty_run_directory_is_accepted(self) -> None:
+        (self.tmp / "runs" / "x").mkdir(parents=True)
+        self.assertEqual(self.main("--label", "x"), 0)
+
+    def test_automatic_label_includes_seconds(self) -> None:
+        self.assertEqual(self.main(), 0)
+        (run_dir,) = (self.tmp / "runs").iterdir()
+        self.assertRegex(run_dir.name, r"-\d{8}-\d{6}$")
+
+    def test_relative_build_dir_reaches_the_benchmark_as_an_absolute_path(self) -> None:
+        # The benchmark runs with the run directory as its working directory.
+        previous = os.getcwd()
+        self.addCleanup(os.chdir, previous)
+        os.chdir(self.tmp)
+        self.binary = Path(os.getcwd()) / "build" / self.binary.name
+        self.assertEqual(self.main("--build-dir", "build", "--label", "x"), 0)
+
+    def test_invalid_pin_is_rejected_before_building(self) -> None:
+        for pin in ("foo", "-1", "99999", ""):
+            with self.subTest(pin=pin), mock.patch.object(rs, "build") as build:
+                self.assertEqual(self.main(f"--pin={pin}", "--label", "x"), 2)
+                build.assert_not_called()
+                self.assertIn("--pin", self.stderr.getvalue())
+        self.assertFalse((self.tmp / "runs").exists())
+
+
+class PinTests(unittest.TestCase):
+    """CPU choice on POSIX, simulated so that it runs on every OS."""
+
+    def setUp(self) -> None:
+        self.start_patch(mock.patch.object(rs, "IS_WINDOWS", False))
+        self.start_patch(mock.patch.object(rs, "read_text", return_value=None))
+
+    def start_patch(self, patch) -> None:
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def allow_cpus(self, cpus: set[int]) -> None:
+        self.start_patch(mock.patch.object(os, "sched_getaffinity", lambda pid: cpus, create=True))
+        self.start_patch(mock.patch.object(os, "sched_setaffinity", lambda pid, cpus: None, create=True))
+
+    def test_available_cpu_is_accepted(self) -> None:
+        self.allow_cpus({0, 2, 3})
+        self.assertEqual(rs.choose_pin_cpu("3")[0], 3)
+        self.assertEqual(rs.choose_pin_cpu("auto")[0], 2)
+
+    def test_unavailable_cpu_is_named_in_the_error(self) -> None:
+        self.allow_cpus({0, 2, 3})
+        with self.assertRaisesRegex(ValueError, "CPU 1 is not available.*0, 2, 3"):
+            rs.choose_pin_cpu("1")
+
+    def test_platform_without_affinity_rejects_a_cpu_but_not_auto(self) -> None:
+        for name in ("sched_getaffinity", "sched_setaffinity"):
+            if hasattr(os, name):
+                patch = mock.patch.object(os, name)
+                patch.start()
+                self.addCleanup(patch.stop)
+                delattr(os, name)
+        with self.assertRaisesRegex(ValueError, "cannot pin"):
+            rs.choose_pin_cpu("0")
+        self.assertIsNone(rs.choose_pin_cpu("auto")[0])
 
 
 if __name__ == "__main__":

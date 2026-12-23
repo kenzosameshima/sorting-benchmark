@@ -69,6 +69,9 @@ Profiles: `smoke` (CI), `quick` (sizes 100..10000, 15 reps), `academic`
   pinned CPU and priority
 - `run.log`, and `report.html` when `--report` is given
 
+The default label is the OS, the compiler and the start time. With `--label NAME` the
+script refuses to write into a run directory that is not empty, unless `--force` is given.
+
 `--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
 `--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
 `/usr/bin/clang` gives `/usr/bin/clang++`. For a C compiler with any other name CMake
@@ -77,9 +80,10 @@ are then not comparable with the C algorithms. Changing a compiler reconfigures 
 build directory from scratch.
 
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
-one CPU and raises its priority (`--pin none` / `--no-priority` disable this). On a
-hybrid Intel CPU it prefers a performance core (Windows and native Linux); WSL2 does
-not expose the topology, so pass `--pin N` explicitly there.
+one CPU and raises its priority (`--pin none` / `--no-priority` disable this). macOS
+cannot pin a process, so `--pin N` is an error there. On a hybrid Intel CPU it prefers a
+performance core (Windows and native Linux); WSL2 does not expose the topology, so pass
+`--pin N` explicitly there.
 
 Direct CMake usage (presets `release`, `debug`, `strict`, `sanitize`):
 

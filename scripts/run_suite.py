@@ -235,11 +235,27 @@ def windows_cpu_sets() -> list[tuple[int, int, int]] | None:
     return cpus or None
 
 
+def pinnable_cpus() -> list[int]:
+    """Logical CPUs this process can be pinned to; empty where the platform has no CPU affinity (macOS)."""
+    if IS_WINDOWS:
+        return list(range(min(os.cpu_count() or 1, 64)))  # an affinity mask covers one group of 64 CPUs
+    if hasattr(os, "sched_getaffinity") and hasattr(os, "sched_setaffinity"):
+        return sorted(os.sched_getaffinity(0))
+    return []
+
+
 def choose_pin_cpu(mode: str) -> tuple[int | None, str]:
-    """Pick the CPU to pin to. Returns (cpu or None, human reason)."""
+    """Pick the CPU to pin to. Returns (cpu or None, human reason); raises ValueError for an unusable mode."""
     if mode == "none":
         return None, "pinning disabled"
+    allowed = pinnable_cpus()
     if mode != "auto":
+        if not re.fullmatch(r"[0-9]+", mode):
+            raise ValueError(f"--pin must be auto, none or a logical CPU index, not {mode!r}")
+        if not allowed:
+            raise ValueError(f"--pin {mode}: this platform cannot pin a process to a CPU; use --pin none")
+        if int(mode) not in allowed:
+            raise ValueError(f"--pin {mode}: CPU {mode} is not available (available: {', '.join(map(str, allowed))})")
         return int(mode), "chosen explicitly with --pin"
 
     if IS_WINDOWS:
@@ -264,9 +280,10 @@ def choose_pin_cpu(mode: str) -> tuple[int | None, str]:
             return pick, why
         return None, "could not read CPU topology; pinning skipped (use --pin N)"
 
-    allowed = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
+    if not allowed:
+        return None, "this platform cannot pin a process to a CPU"
     perf = read_text("/sys/devices/cpu_core/cpus")  # native Linux on Intel hybrid CPUs
-    if perf and allowed:
+    if perf:
         wanted: set[int] = set()
         for part in perf.strip().split(","):
             low, _, high = part.partition("-")
@@ -389,7 +406,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--sizes", help="comma-separated sizes (overrides profile)")
     p.add_argument("--dataset", help="dataset type, as in benchmark --dataset")
     p.add_argument("--skip-quadratic-after", type=int, dest="skip_quadratic_after")
-    p.add_argument("--label", help="run directory name under --out (default: auto)")
+    p.add_argument("--label", help="run directory name under --out (default: OS, compiler and time)")
+    p.add_argument("--force", action="store_true", help="write into the run directory even if it is not empty")
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "runs")
     p.add_argument("--build-dir", type=Path)
     p.add_argument("--cc", help="C compiler (default: $CC, then gcc, then clang)")
@@ -403,8 +421,28 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
+    """Whether results may be written to run_dir; explain on stderr when not."""
+    if force or not run_dir.exists() or (run_dir.is_dir() and not any(run_dir.iterdir())):
+        return True
+    print(
+        f"[run_suite] {run_dir} already holds a run. Choose another --label, or pass --force to overwrite it.",
+        file=sys.stderr,
+    )
+    return False
+
+
 def main() -> int:
     args = parse_args()
+    # Check everything that can be checked before spending time on the build.
+    try:
+        pin_cpu, pin_reason = choose_pin_cpu(args.pin)
+    except ValueError as exc:
+        print(f"[run_suite] {exc}", file=sys.stderr)
+        return 2
+    if args.label and not run_dir_is_usable(args.out / args.label, args.force):
+        return 2
+
     profile = dict(PROFILES[args.profile])
     for key in ("repetitions", "sizes", "dataset", "skip_quadratic_after"):
         value = getattr(args, key)
@@ -412,6 +450,8 @@ def main() -> int:
             profile[key] = value
 
     build_dir = args.build_dir or PROJECT_ROOT / "build" / f"suite-{os_tag()}-{Path(args.cc or 'cc').stem}"
+    # Absolute, because the benchmark runs with the run directory as its working directory.
+    build_dir = Path(os.path.abspath(build_dir))
     try:
         if not args.skip_build:
             build(args, build_dir)
@@ -438,9 +478,11 @@ def main() -> int:
         )
     started = dt.datetime.now().astimezone()
     label = args.label or "-".join(
-        [os_tag(), f"{compiler.get('id') or 'cc'}{compiler.get('version') or ''}", started.strftime("%Y%m%d-%H%M")]
+        [os_tag(), f"{compiler.get('id') or 'cc'}{compiler.get('version') or ''}", started.strftime("%Y%m%d-%H%M%S")]
     )
     run_dir = args.out / label
+    if not run_dir_is_usable(run_dir, args.force):
+        return 2
     run_dir.mkdir(parents=True, exist_ok=True)
 
     bench_args = [
@@ -456,7 +498,6 @@ def main() -> int:
         str(profile["skip_quadratic_after"]),
     ]
 
-    pin_cpu, pin_reason = choose_pin_cpu(args.pin)
     info: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "label": label,
