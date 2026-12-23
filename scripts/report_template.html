@@ -147,7 +147,8 @@ summary { cursor: pointer; font-weight: 600; }
     <summary>Methodology and known limitations</summary>
     <ul id="notes">
       <li><b>Times include instrumentation.</b> The comparison/swap/movement counters run inside the timed region, so measured times are
-        higher than the pure algorithm, by very different amounts per algorithm and per compiler (insertion and heap sort are the most affected).
+        higher than the pure algorithm. The overhead varies by algorithm, compiler and machine: it can reach about 2× (seen for quick sort on one machine)
+        and can change which algorithm looks faster.
         Prefer the counters for machine-independent comparisons and use times mainly for shapes and trends.</li>
       <li><b>Statistics</b> are recomputed from the per-repetition CSV: sample standard deviation, Student-t 95% CI of the mean,
         and bootstrap 95% CIs (1000 resamples, fixed seed) for ratios of medians. <code>summary.csv</code> reports a population standard deviation and is not used.</li>
