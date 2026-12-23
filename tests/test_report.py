@@ -400,6 +400,26 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(payload["datasets"], ["random", "zipf"])
         self.assertEqual(payload["sizes"], [100, 9000])
 
+    @staticmethod
+    def with_status(rows: list[dict], algorithm: str, statuses: dict[int, str]) -> list[dict]:
+        """Copy of rows where the given repetitions of an algorithm have another status."""
+        return [
+            {**row, "status": statuses.get(row["rep"], "OK")} if row["algorithm"] == algorithm else row for row in rows
+        ]
+
+    def test_payload_separates_invalid_from_skipped_cells(self) -> None:
+        # After an INVALID repetition the benchmark marks the rest of the cell SKIPPED.
+        rows = self.with_status(make_rows(), "bubble", {**dict.fromkeys(range(2, 7), "SKIPPED"), 1: "INVALID"})
+        rows += [{**row, "algorithm": "heap", "dataset_type": "zipf", "size": 7} for row in rows if row["rep"] == 1][:1]
+        rows[-1]["status"] = "INVALID"
+        rows = self.with_status(rows, "quick", {6: "INVALID"})
+        payload = self.payload(write_run(self.tmp / "a", rows, "a"))
+        run = payload["runs"][0]
+        self.assertEqual(run["skipped_cells"], {})
+        self.assertEqual(run["invalid_cells"], {"bubble|random|100": 1, "heap|zipf|7": 1, "quick|random|100": 1})
+        self.assertEqual(payload["algorithms"], ["bubble", "quick", "heap"])
+        self.assertEqual((payload["datasets"], payload["sizes"]), (["random", "zipf"], [7, 100]))
+
 
 if __name__ == "__main__":
     unittest.main()
