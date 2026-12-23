@@ -686,6 +686,7 @@ function renderQuality() {
   for (const run of DATA.runs) {
     if (!state.runs.has(run.index)) continue;
     for (const size of DATA.sizes) for (const alg of DATA.algorithms) {
+      if (!state.algs.has(alg)) continue;
       const c = run.cells[cellKey(alg, state.dataset, size)];
       if (!c) continue;
       const flags = flagsOf(c);
