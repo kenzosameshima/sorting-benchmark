@@ -3,6 +3,7 @@
 static int partition_first_pivot(Image arr[], int low, int high, Metrics *metrics) {
   Image pivot = arr[low];
   int i = low + 1;
+  metrics->movements++;
 
   for (int j = low + 1; j <= high; j++) {
     metrics->comparisons++;
@@ -20,12 +21,19 @@ static int partition_first_pivot(Image arr[], int low, int high, Metrics *metric
   return i - 1;
 }
 
+/* Recursing only into the smaller side keeps the stack at O(log n) even when
+ * the pivot choice makes the running time quadratic. */
 static void quick_sort_naive_impl(Image arr[], int low, int high, Metrics *metrics) {
   while (low < high) {
     int pivot_index = partition_first_pivot(arr, low, high, metrics);
 
-    quick_sort_naive_impl(arr, low, pivot_index - 1, metrics);
-    low = pivot_index + 1;
+    if (pivot_index - low < high - pivot_index) {
+      quick_sort_naive_impl(arr, low, pivot_index - 1, metrics);
+      low = pivot_index + 1;
+    } else {
+      quick_sort_naive_impl(arr, pivot_index + 1, high, metrics);
+      high = pivot_index - 1;
+    }
   }
 }
 

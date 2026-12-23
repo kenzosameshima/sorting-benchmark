@@ -44,6 +44,7 @@ void radix_sort(Image arr[], int n, Image temp[], Metrics *metrics) {
 
     for (int i = 0; i < n; i++) {
       arr[i] = temp[i];
+      metrics->movements++;
     }
   }
 }

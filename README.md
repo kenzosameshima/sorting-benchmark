@@ -217,7 +217,7 @@ The benchmark generates:
 
 Detailed CSV header:
 
-- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements
+- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline
 
 Summary CSV header:
 
@@ -246,8 +246,13 @@ Notes:
 | time_median | Median elapsed time across repetitions |
 | time_stddev | Standard deviation of elapsed time |
 
-`merge_sort` counts both copies to the auxiliary buffer and writes back to the
-original array.
+`merge_sort` and `radix_sort` count both copies to the auxiliary buffer and writes
+back to the original array. Both quicksorts count the pivot copy made by each
+partition.
+
+Earlier versions left out the write-back in `radix` and the pivot copy in
+`quick_naive`, so `movements` in results they produced is not comparable with
+current results for these two algorithms.
 
 ## Analyzing Benchmark Results
 
