@@ -172,7 +172,8 @@ summary { cursor: pointer; font-weight: 600; }
         inside one process does not show that. A run therefore starts the benchmark several times, and with at least 3 processes the 95% intervals of
         means and ratios are Student-t intervals over one value per process. With fewer, intervals inside a run cover only the variation
         between repetitions, and ratios between runs have no interval.</li>
-      <li><b>When two runs differ.</b> A time ratio is marked only when its 95% interval excludes 1× and it is at least 5% away from 1×.
+      <li><b>When two runs differ.</b> A time ratio is marked only when its 95% interval excludes 1× and the difference is at least 5% (a factor of 1.05).
+        A coarse timer can give every process the same time: the interval then looks narrower than it is.
         With hundreds of cells, a few marks can still be chance: look for a pattern across sizes or datasets. If the machine as a whole was
         slower during one of the runs (load, heat, power management), the marks show that and not a difference between the programs. Repeat both runs, alternating them, to tell.</li>
       <li><b>Statistics</b> are recomputed from the per-repetition CSV. <code>summary.csv</code> covers one process, reports a population standard deviation and is not used.</li>
@@ -251,7 +252,7 @@ const METRICS = {
   time_median: { label: "Time · median", fmt: fmtTime, bars: "interquartile range (Q1–Q3)",
     get: (c) => ({ v: c.median, lo: c.q1, hi: c.q3 }) },
   time_mean: { label: "Time · mean", fmt: fmtTime, bars: "95% CI of the mean",
-    get: (c) => ({ v: c.mean, lo: c.ci95 === null ? null : c.mean - c.ci95, hi: c.ci95 === null ? null : c.mean + c.ci95 }) },
+    get: (c) => ({ v: c.mean, lo: c.ci95 === null ? null : Math.max(0, c.mean - c.ci95), hi: c.ci95 === null ? null : c.mean + c.ci95 }) },
   ns_per_element: { label: "Time per element (median)", fmt: fmtNs, bars: "interquartile range (Q1–Q3)",
     get: (c) => ({ v: c.median / c.size * 1e9, lo: c.q1 / c.size * 1e9, hi: c.q3 / c.size * 1e9 }) },
   ns_per_nlogn: { label: "Time ÷ (n·log₂n) (median)", fmt: fmtNs, bars: "interquartile range (Q1–Q3)",
@@ -335,6 +336,8 @@ function renderChecks() {
     if (run.invalid_rows) add("fail", `${run.name}: ${run.invalid_rows} repetition(s) produced an unsorted result or a corrupted permutation (INVALID).`);
     const divergent = run.counter_divergence || [];
     if (divergent.length) add("fail", `${run.name}: counters differ between processes in ${divergent.length} repetition(s)`, divergent.slice(0, 5).join(" · "));
+    const gaps = run.process_gaps || [];
+    if (gaps.length) add("fail", `${run.name}: its processes did not measure the same cells`, gaps.slice(0, 5).join(" · ") + (gaps.length > 5 ? ` and ${gaps.length - 5} more` : ""));
     if (!measured(run)) add("note", `${run.name}: there are no measurements in this run.`);
   }
   if (DATA.runs.some(measured) && DATA.runs.every((r) => !r.invalid_rows)) add("ok", "Every measured repetition passed validation (sorted output and id permutation).");
@@ -679,7 +682,7 @@ function renderCross() {
         if (!c || c.ratio === null) return h("td", { class: "nosig", style: border, text: "–" });
         const magnitude = Math.min(1, Math.abs(Math.log2(c.ratio)));
         const rgb = c.ratio < 1 ? "var(--faster)" : "var(--slower)";
-        const ci = c.lo !== null ? ` (95% CI ${nice3(c.lo)}–${nice3(c.hi)})` : ` (a CI needs ${DATA.thresholds.min_processes} processes per run)`;
+        const ci = c.lo !== null ? ` (95% CI ${nice3(c.lo)}–${nice3(c.hi)})` : ` (a CI needs non-zero times from ${DATA.thresholds.min_processes} processes of each run)`;
         return h("td", {
           class: c.different ? "sig" : "nosig",
           style: `${border}background:rgba(${rgb},${(magnitude * 0.55).toFixed(2)})`,
@@ -690,16 +693,17 @@ function renderCross() {
     root.append(
       h("h3", {}, `${other.name} ÷ ${DATA.runs[ref].name}`),
       h("div", { class: "tablewrap", tabindex: 0, role: "region", "aria-label": `${other.name} ÷ ${DATA.runs[ref].name}` }, h("table", {}, h("thead", {}, head1, head2), h("tbody", {}, body))),
-      h("p", { class: "hint", text: "Ratio of the typical process median (values below 1× mean the run named first is faster). Bold with outline: the 95% CI between processes excludes 1× and the ratio is at least 5% away from it. Muted: no clear difference. Shading saturates at 2× / 0.5×. ✗: operation counters differ between the runs." }));
+      h("p", { class: "hint", text: "Ratio of the typical process median (values below 1× mean the run named first is faster). Bold with outline: the 95% CI between processes excludes 1× and the difference is at least 5%. Muted: no clear difference. Shading saturates at 2× / 0.5×. ✗: operation counters differ between the runs." }));
   }
 }
 
 /* ---------- data quality ---------- */
-function flagsOf(c) {
+function flagsOf(c, run) {
   const t = DATA.thresholds, out = [];
   if (c.cv !== null && c.cv > t.cv) out.push(["noisy", "warn"]);
   if (c.first_ratio !== null && c.first_ratio > t.first_rep) out.push(["cold start", "warn"]);
   if (c.n < t.min_reps) out.push(["few reps", "warn"]);
+  if (c.processes < run.processes) out.push([`${c.processes} of ${run.processes} processes`, "warn"]);
   if (c.invalid) out.push([`${c.invalid} invalid`, "bad"]);
   return out;
 }
@@ -712,7 +716,7 @@ function renderQuality() {
       if (!state.algs.has(alg)) continue;
       const c = run.cells[cellKey(alg, state.dataset, size)];
       if (!c) continue;
-      const flags = flagsOf(c);
+      const flags = flagsOf(c, run);
       if (only && !flags.length) continue;
       rows.push(h("tr", {},
         h("td", { text: DATA.runs.length > 1 ? `${alg} · ${run.name}` : alg }),

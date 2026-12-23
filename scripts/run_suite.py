@@ -7,7 +7,8 @@ One command that behaves the same on Windows, Linux and WSL:
 
 Steps: configure+build with CMake -> ctest (unit + golden counters) -> collect
 environment metadata -> run ./benchmark pinned to one CPU at raised priority ->
-write runs/<label>/{results/*.csv, run.log, run_info.json}.
+write runs/<label>/{process-N/results/*.csv, run.log, run_info.json} (results/*.csv
+directly with one process).
 
 Only the Python standard library is required.
 """
@@ -24,6 +25,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -450,11 +452,23 @@ def parse_args() -> argparse.Namespace:
 
 
 RESULT_FILES = ("results/results.csv", "results/summary.csv")
+RUN_FILES = ("run.log", "run_info.json", "report.html")
+PREVIOUS = ".previous-run"  # where an earlier run waits until the new one has results
 
 
 def process_dirs(run_dir: Path) -> list[Path]:
     """Directories in run_dir where the benchmark ran: run_dir itself and process-N."""
-    return [run_dir, *(p for p in run_dir.glob("process-*") if p.name[8:].isdigit() and p.is_dir())]
+    return [run_dir, *(p for p in run_dir.glob("process-*") if re.fullmatch("[0-9]+", p.name[8:]) and p.is_dir())]
+
+
+def has_rows(run_dir: Path) -> bool:
+    """Whether any result file of a run holds more than its header."""
+    for path in (directory / name for directory in process_dirs(run_dir) for name in RESULT_FILES):
+        if path.exists():
+            with path.open(encoding="utf-8", errors="replace") as handle:
+                if sum(1 for _ in handle) > 1:
+                    return True
+    return False
 
 
 def holds_data(run_dir: Path) -> bool:
@@ -462,28 +476,38 @@ def holds_data(run_dir: Path) -> bool:
 
     A run that failed at once leaves only a log, run_info.json and at most a header in the CSV files.
     """
-    written = {run_dir / name for name in ("run.log", "run_info.json", "report.html")}
+    written = {run_dir / name for name in RUN_FILES}
     for directory in process_dirs(run_dir):
         written |= {directory, directory / "results", *(directory / name for name in RESULT_FILES)}
-    if any(path not in written for path in run_dir.rglob("*")):
-        return True
-    for results in (directory / "results" / "results.csv" for directory in process_dirs(run_dir)):
-        if results.exists():
-            with results.open(encoding="utf-8", errors="replace") as handle:
-                if sum(1 for _ in handle) > 1:
-                    return True
-    return False
+    return any(path not in written for path in run_dir.rglob("*")) or has_rows(run_dir)
 
 
-def remove_results(run_dir: Path) -> None:
-    """Remove the results of an earlier run, which may have had more processes. Other files are kept."""
-    for directory in process_dirs(run_dir):
-        for name in RESULT_FILES:
-            if (directory / name).exists():
-                (directory / name).unlink()
+def move_run(source: Path, target: Path) -> None:
+    """Move the files that this script writes. Directories left empty are removed; other files stay."""
+    for directory in process_dirs(source):
+        for name in RESULT_FILES + (RUN_FILES if directory == source else ()):
+            if (directory / name).is_file():
+                destination = target / (directory / name).relative_to(source)
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                (directory / name).replace(destination)
         for empty in (directory / "results", directory):
-            if empty != run_dir and empty.is_dir() and not any(empty.iterdir()):
+            if empty != source and empty.is_dir() and not any(empty.iterdir()):
                 empty.rmdir()
+
+
+def set_previous_run_aside(run_dir: Path) -> None:
+    previous = run_dir / PREVIOUS
+    if previous.exists():  # an interrupted run: what it set aside is the last complete one
+        restore_previous_run(run_dir)
+    move_run(run_dir, previous)
+
+
+def restore_previous_run(run_dir: Path) -> None:
+    """Put the earlier run back in place of whatever the new one wrote."""
+    with tempfile.TemporaryDirectory(dir=run_dir) as discarded:
+        move_run(run_dir, Path(discarded))
+    move_run(run_dir / PREVIOUS, run_dir)
+    shutil.rmtree(run_dir / PREVIOUS)
 
 
 def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
@@ -493,6 +517,10 @@ def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
     if not run_dir.is_dir():
         print(f"[run_suite] {run_dir} is not a directory. Choose another --label.", file=sys.stderr)
         return False
+    for path in run_dir.glob("process-*"):
+        if re.fullmatch("[0-9]+", path.name[8:]) and not path.is_dir():
+            print(f"[run_suite] {path} is not a directory. Choose another --label.", file=sys.stderr)
+            return False
     if force or not holds_data(run_dir):
         return True
     print(
@@ -558,7 +586,7 @@ def main() -> int:
     if not run_dir_is_usable(run_dir, args.force):
         return 2
     run_dir.mkdir(parents=True, exist_ok=True)
-    remove_results(run_dir)
+    set_previous_run_aside(run_dir)
 
     bench_args = [
         "--seed",
@@ -656,6 +684,13 @@ def main() -> int:
     finally:
         if affinity is not None:
             affinity.__exit__()
+
+    if exit_code != 0 and has_rows(run_dir / PREVIOUS) and not has_rows(run_dir):
+        restore_previous_run(run_dir)
+        print(f"[run_suite] benchmark exited with code {exit_code}; the earlier run is kept", file=sys.stderr)
+        return exit_code
+    if (run_dir / PREVIOUS).exists():
+        shutil.rmtree(run_dir / PREVIOUS)
 
     info["priority"] = priority_note
     info["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")

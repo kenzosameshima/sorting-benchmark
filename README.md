@@ -75,6 +75,7 @@ overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
 The default label is the OS, the compiler and the start time. With `--label NAME` the
 script refuses to write into a directory that already holds results or other files, unless
 `--force` is given. What a run that failed before measuring left behind can be reused.
+A forced run replaces the earlier one only once it has results of its own.
 
 `--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
 `--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
@@ -117,7 +118,7 @@ results stay comparable with earlier runs.
    intervals, and per-cell data-quality flags.
 
 The ratio table marks a cell only when the 95% interval of the ratio excludes 1 and the
-difference is at least 5%. The interval comes from the variation between processes, so
+difference is at least 5% (a factor of 1.05). The interval comes from the variation between processes, so
 each run needs at least 3 of them: repetitions inside one process look much more alike
 than two processes of the same program do. It cannot tell a slower program from a slower
 machine: if load, heat or power management changed between the two runs, repeat both,
@@ -128,10 +129,10 @@ on every OS and compiler. The report checks this and `build_report.py
 --fail-on-mismatch` exits with status 3 otherwise (this is what CI uses). It also exits
 with 3 when nothing could be compared, when a cell (algorithm, dataset, size) or a
 repetition was measured in only one of the runs (library baselines are exempt), when any
-repetition was INVALID, when the processes of one run disagree on the counters, and when
-a run has no measured repetition at all. A single run
-has nothing to compare with, so it passes as long as it has valid measurements. The
-reasons are printed on stderr.
+repetition was INVALID, when the processes of one run differ in counters or in what they
+measured, and when a run has no measured repetition at all. A single run has nothing to
+compare with, so it passes as long as it has valid measurements. The reasons are printed
+on stderr.
 
 Known limitations of the time measurements (also stated in the report):
 
@@ -183,9 +184,9 @@ executable is `build\cmake-release\benchmark.exe`. Useful runs:
   `benchmark --seed 42 --repetitions 5 --sizes 100,1000,10000 --dataset all`
 - Quick smoke run (`--mode quick`) or the full dataset x size matrix
   (`--mode robust`); flags passed after `--mode` override its defaults
-- Academic profile: `benchmark --seed 42 --repetitions 30 --skip-quadratic-after 10000`,
-  or `python scripts/run_suite.py --profile academic`, which also records the
-  environment
+- One process of the academic profile:
+  `benchmark --seed 42 --repetitions 10 --skip-quadratic-after 10000`.
+  `python scripts/run_suite.py --profile academic` runs five and records the environment
 
 Other presets: `debug` (`-O0 -g`), `strict` (extra warnings) and `sanitize`
 (ASan + UBSan; `ctest --preset sanitize` sets `ASAN_OPTIONS=detect_leaks=0`).
