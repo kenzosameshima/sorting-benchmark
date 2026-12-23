@@ -68,6 +68,115 @@ class BenchmarkCliTest(unittest.TestCase):
 
         self.assertNotEqual(result.returncode, 0)
 
+    def test_no_runnable_size_fails_and_keeps_previous_results(self):
+        self.run_benchmark("--sizes", "10")
+        before = (self.tmp / "results" / "results.csv").read_text()
+
+        for args in (["--sizes", "1000", "--max-size", "100"], ["--mode", "quick", "--max-size", "50"]):
+            with self.subTest(args=args):
+                result = self.run_benchmark(*args)
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--max-size", result.stderr)
+                self.assertNotIn("Experiments finished", result.stdout)
+                self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
+
+    def test_help_prints_usage_to_stdout(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag=flag):
+                result = self.run_benchmark(flag)
+
+                self.assertEqual(result.returncode, 0)
+                self.assertTrue(result.stdout.startswith("Usage: "), result.stdout)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def assert_rejected(self, args, *expected):
+        """The first line of stderr has every expected text, the usage follows and nothing runs."""
+        result = self.run_benchmark(*args)
+        first_line, _, rest = result.stderr.partition("\n")
+
+        self.assertEqual(result.returncode, 1)
+        for text in expected:
+            self.assertIn(text, first_line)
+        self.assertTrue(rest.startswith("Usage: "), result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_unknown_argument_is_named(self):
+        self.assert_rejected(["--bogus"], "--bogus")
+
+    def test_missing_value_names_the_argument(self):
+        for argument in (
+            "--mode",
+            "--seed",
+            "--repetitions",
+            "--max-size",
+            "--skip-quadratic-after",
+            "--dataset",
+            "--dump-dataset",
+            "--sizes",
+        ):
+            with self.subTest(argument=argument):
+                self.assert_rejected([argument], "Missing value", argument)
+
+    def test_invalid_value_is_named(self):
+        for argument, value in (
+            ("--mode", "slow"),
+            ("--dataset", "unknown"),
+            ("--seed", "abc"),
+            ("--seed", ""),
+            ("--seed", "1x"),
+            ("--repetitions", "0"),
+            ("--max-size", "0"),
+            ("--skip-quadratic-after", "1.5"),
+            ("--sizes", "0"),
+            ("--sizes", "10;20"),
+        ):
+            with self.subTest(argument=argument, value=value):
+                self.assert_rejected([argument, value], f"{argument}: '{value}'")
+
+    def test_numbers_out_of_range_or_not_plain_digits_are_rejected(self):
+        uint32_overflow = "4294967296"
+        int_overflow = "2147483648"
+        overflows = {
+            "--seed": uint32_overflow,
+            "--repetitions": int_overflow,
+            "--max-size": int_overflow,
+            "--skip-quadratic-after": int_overflow,
+            "--sizes": int_overflow,
+        }
+
+        for argument, overflow in overflows.items():
+            # 99999999999 saturates a 32-bit long; the longer ones overflow or wrap a 64-bit one.
+            for value in (
+                overflow,
+                "99999999999",
+                "99999999999999999999",
+                "-18446744073709551615",
+                "-1",
+                "+1",
+                " 1",
+                "\t1",
+            ):
+                with self.subTest(argument=argument, value=value):
+                    self.assert_rejected([argument, value], argument, value)
+
+    def test_largest_seed_is_accepted(self):
+        result = self.run_benchmark("--sizes", "10", "--seed", "4294967295")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Seed: 4294967295", result.stdout)
+
+    def test_malformed_size_lists_are_rejected(self):
+        for value in ("100,", ",100", "100,,200", "100, 200", "100,-1", "100,99999999999"):
+            with self.subTest(value=value):
+                self.assert_rejected(["--sizes", value], f"--sizes: '{value}'")
+
+    def test_repeated_size_is_rejected(self):
+        self.assert_rejected(["--sizes", "50,50"], "--sizes: '50,50'", "50 is repeated")
+        self.assert_rejected(["--sizes", "10,20,010"], "--sizes: '10,20,010'", "10 is repeated")
+
 
 if __name__ == "__main__":
     unittest.main()

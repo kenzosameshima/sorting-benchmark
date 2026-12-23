@@ -36,6 +36,16 @@ static int should_run_size(int n, int max_size) {
   return max_size <= 0 || n <= max_size;
 }
 
+static int has_size_to_run(const int sizes[], int size_count, int max_size) {
+  for (int s = 0; s < size_count; s++) {
+    if (should_run_size(sizes[s], max_size)) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
 static double now_seconds(void) {
 #ifdef _WIN32
   static LARGE_INTEGER frequency;
@@ -280,6 +290,12 @@ int run_experiments(const BenchmarkConfig *config) {
     return 0;
   }
   algorithm_count = (int)algorithm_count_size;
+
+  /* Checked first because opening the result files erases the previous results. */
+  if (!has_size_to_run(sizes, size_count, config->max_size)) {
+    fprintf(stderr, "No size to run: every size is above --max-size %d.\n", config->max_size);
+    return 0;
+  }
 
   if (!open_result_files(&files, "results")) {
     return 0;
