@@ -78,7 +78,9 @@ script refuses to write into a directory that already holds results or other fil
 `/usr/bin/clang` gives `/usr/bin/clang++`. For a C compiler with any other name CMake
 chooses. The script warns when one is GCC and the other Clang, because the C++ baselines
 are then not comparable with the C algorithms. Changing a compiler reconfigures the
-build directory from scratch.
+build directory from scratch. A compiler with arguments, such as `CC="ccache gcc"`, is
+rejected: set `CMAKE_C_COMPILER_LAUNCHER=ccache` and `CMAKE_CXX_COMPILER_LAUNCHER=ccache`
+in the environment instead (CMake 3.17+).
 
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
 one CPU and raises its priority (`--pin none` / `--no-priority` disable this). macOS

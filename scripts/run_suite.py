@@ -168,10 +168,24 @@ def git_info() -> dict[str, Any]:
     }
 
 
-def cmake_cache_value(build_dir: Path, name: str) -> str | None:
+def cmake_cache_entry(build_dir: Path, name: str) -> tuple[str, str] | None:
+    """(type, value) of a CMake cache variable, or None if it is not there."""
     cache = read_text(str(build_dir / "CMakeCache.txt")) or ""
-    match = re.search(rf"^{re.escape(name)}:[A-Z]+=(.*)$", cache, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    match = re.search(rf"^{re.escape(name)}:([A-Z]+)=(.*)$", cache, re.MULTILINE)
+    return (match.group(1), match.group(2).strip()) if match else None
+
+
+def cmake_cache_value(build_dir: Path, name: str) -> str | None:
+    entry = cmake_cache_entry(build_dir, name)
+    return entry[1] if entry else None
+
+
+def compiler_family(banner: str) -> str | None:
+    """Return "gcc" or "clang" from --version output, or None. The driver may be called cc or c++."""
+    banner = banner.lower()
+    if "clang" in banner:
+        return "clang"
+    return "gcc" if re.search(r"free software foundation|^\S*(gcc|g\+\+)", banner) else None
 
 
 def compiler_info(build_dir: Path, language: str = "C") -> dict[str, Any]:
@@ -180,29 +194,16 @@ def compiler_info(build_dir: Path, language: str = "C") -> dict[str, Any]:
     info: dict[str, Any] = {"path": cc}
     if not cc:
         return info
-    banner = run_capture([cc, "--version"])
+    banner = run_capture([cc, "--version"]) or ""
     info["banner"] = banner.splitlines()[0] if banner else None
     info["target"] = run_capture([cc, "-dumpmachine"])
     info["version"] = run_capture([cc, "-dumpfullversion"]) or run_capture([cc, "-dumpversion"])
-    first_line = (info["banner"] or "").lower()
-    if "clang" in first_line:
-        info["id"] = "clang"
-        version_match = re.search(r"version\s+([\d.]+)", first_line)
-        if version_match:  # clang's -dumpversion reports the emulated GCC version
+    info["id"] = compiler_family(banner) or Path(cc).stem
+    if info["id"] == "clang":  # its -dumpversion may report the emulated GCC version
+        version_match = re.search(r"version\s+([\d.]+)", banner)
+        if version_match:
             info["version"] = version_match.group(1)
-    elif "gcc" in first_line or "g++" in first_line:
-        info["id"] = "gcc"
-    else:
-        info["id"] = Path(cc).stem
     return info
-
-
-def compiler_family(path: str | None) -> str | None:
-    """Return "gcc" or "clang", whatever the driver is called (cc and c++ are usually links to one), or None."""
-    banner = (run_capture([path, "--version"]) or "").lower() if path else ""
-    if "clang" in banner:
-        return "clang"
-    return "gcc" if "free software foundation" in banner else None
 
 
 # ---------------------------------------------------------------------------
@@ -352,7 +353,7 @@ def matching_cxx(cc: str) -> str | None:
 
 
 def discard_stale_cache(build_dir: Path, compilers: dict[str, str]) -> None:
-    """Start the build directory afresh if it was configured with other compilers.
+    """Start the build directory afresh if it was configured with other compilers than these.
 
     When a compiler changes, CMake deletes its cache but restores only the variables that changed.
     Switching just the C++ compiler would silently reset the C compiler to CMake's default.
@@ -362,21 +363,39 @@ def discard_stale_cache(build_dir: Path, compilers: dict[str, str]) -> None:
         directory, name = os.path.split(shutil.which(compiler) or compiler)
         return os.path.normcase(os.path.join(os.path.realpath(directory), name))
 
-    for variable, compiler in compilers.items():
-        cached = cmake_cache_value(build_dir, variable)
-        if cached and location(cached) != location(compiler):
-            log(f"{variable} changes from {cached} to {compiler}: configuring {build_dir} from scratch")
-            (build_dir / "CMakeCache.txt").unlink()
-            shutil.rmtree(build_dir / "CMakeFiles", ignore_errors=True)
-            return
+    change = None
+    for variable in ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER"):
+        kind, cached = cmake_cache_entry(build_dir, variable) or ("", "")
+        compiler = compilers.get(variable)
+        if cached and compiler and location(cached) != location(compiler):
+            change = f"{variable} changes from {cached} to {compiler}"
+        elif cached and not compiler and kind != "FILEPATH":
+            # CMake stores what it found itself as FILEPATH, so an earlier run chose this one with -D.
+            change = f"{variable} changes from {cached} to CMake's own choice"
+    if change:
+        log(f"{change}: configuring {build_dir} from scratch")
+        (build_dir / "CMakeCache.txt").unlink()
+        shutil.rmtree(build_dir / "CMakeFiles", ignore_errors=True)
 
 
-def build(args: argparse.Namespace, build_dir: Path) -> None:
+def choose_compilers(args: argparse.Namespace) -> dict[str, str]:
+    """CMake variables that select the compilers; raises ValueError for a compiler with arguments."""
     cc = args.cc or os.environ.get("CC") or ("gcc" if shutil.which("gcc") else "clang")
     cxx = args.cxx or os.environ.get("CXX") or matching_cxx(cc)
     compilers = {"CMAKE_C_COMPILER": cc}
     if cxx:  # otherwise CMake looks for a C++ compiler itself
         compilers["CMAKE_CXX_COMPILER"] = cxx
+    for variable, compiler in compilers.items():
+        # CMake splits "ccache gcc" only when it reads CC or CXX itself, not in a -D value.
+        if re.search(r"[\s;]", compiler) and not shutil.which(compiler):
+            raise ValueError(
+                f"{compiler!r} is not a program. Compiler arguments are not supported; to use ccache, name only "
+                f"the compiler and set the environment variable {variable}_LAUNCHER=ccache"
+            )
+    return compilers
+
+
+def build(args: argparse.Namespace, build_dir: Path, compilers: dict[str, str]) -> None:
     discard_stale_cache(build_dir, compilers)
     configure = ["cmake", "-S", str(PROJECT_ROOT), "-B", str(build_dir)]
     configure += [f"-D{variable}={compiler}" for variable, compiler in compilers.items()]
@@ -457,6 +476,7 @@ def main() -> int:
     # Check everything that can be checked before spending time on the build.
     try:
         pin_cpu, pin_reason = choose_pin_cpu(args.pin)
+        compilers = {} if args.skip_build else choose_compilers(args)
     except ValueError as exc:
         print(f"[run_suite] {exc}", file=sys.stderr)
         return 2
@@ -474,7 +494,7 @@ def main() -> int:
     build_dir = Path(os.path.abspath(build_dir))
     try:
         if not args.skip_build:
-            build(args, build_dir)
+            build(args, build_dir, compilers)
         if not args.skip_tests:
             run_tests(build_dir)
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
@@ -488,11 +508,10 @@ def main() -> int:
         return 2
 
     compiler, cxx_compiler = compiler_info(build_dir), compiler_info(build_dir, "CXX")
-    families = compiler_family(compiler["path"]), compiler_family(cxx_compiler["path"])
-    if None not in families and families[0] != families[1]:
+    if {compiler.get("id"), cxx_compiler.get("id")} == {"gcc", "clang"}:
         print(
-            f"[run_suite] warning: C is compiled with {families[0]} ({compiler['path']}) but C++ with "
-            f"{families[1]} ({cxx_compiler['path']}): std_sort and std_stable_sort are not comparable "
+            f"[run_suite] warning: C is compiled with {compiler['id']} ({compiler['path']}) but C++ with "
+            f"{cxx_compiler['id']} ({cxx_compiler['path']}): std_sort and std_stable_sort are not comparable "
             "with the C algorithms. Use --cxx to choose the C++ compiler.",
             file=sys.stderr,
         )

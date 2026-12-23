@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import json
 import os
@@ -20,15 +21,22 @@ import build_report as br
 import run_suite as rs
 
 REAL_POPEN = subprocess.Popen
+RUN_CAPTURE = rs.run_capture
 
 FSF = "Copyright (C) 2025 Free Software Foundation, Inc."
 BANNERS = {  # --version output by (made-up) compiler path
     "/fake/gcc": f"gcc (Ubuntu 15.2.0-1) 15.2.0\n{FSF}",
+    "/fake/cc": f"cc (Ubuntu 15.2.0-1) 15.2.0\n{FSF}",
     "/fake/g++": f"g++ (Ubuntu 15.2.0-1) 15.2.0\n{FSF}",
     "/fake/c++": f"c++ (Ubuntu 15.2.0-1) 15.2.0\n{FSF}",  # what CMake finds by default on Ubuntu
     "/fake/clang": "Ubuntu clang version 21.1.8\nTarget: x86_64-pc-linux-gnu",
     "/fake/clang++": "Ubuntu clang version 21.1.8\nTarget: x86_64-pc-linux-gnu",
 }
+
+
+@functools.lru_cache(maxsize=None)
+def real_run_capture(command: tuple[str, ...], cwd: Path | None) -> str | None:
+    return RUN_CAPTURE(list(command), cwd)
 
 
 def write_text_py38(self: Path, data: str, encoding: str | None = None, errors: str | None = None) -> int:
@@ -78,13 +86,14 @@ class BuildTests(unittest.TestCase):
             args = rs.parse_args()
         environ, quiet = mock.patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO())
         with environ, quiet, mock.patch.object(subprocess, "run") as run:
-            rs.build(args, self.build_dir)
+            rs.build(args, self.build_dir, rs.choose_compilers(args))
         return run.call_args_list[0][0][0]
 
-    def write_cache(self, cc: str, cxx: str) -> Path:
+    def write_cache(self, cc: str, cxx: str, cxx_type: str = "STRING") -> Path:
+        """CMake stores a compiler given with -D as STRING and one it found itself as FILEPATH."""
         cache = self.build_dir / "CMakeCache.txt"
-        cache.write_text(f"CMAKE_C_COMPILER:FILEPATH={cc}\nCMAKE_CXX_COMPILER:STRING={cxx}\n", encoding="utf-8")
-        (self.build_dir / "CMakeFiles").mkdir()
+        cache.write_text(f"CMAKE_C_COMPILER:STRING={cc}\nCMAKE_CXX_COMPILER:{cxx_type}={cxx}\n", encoding="utf-8")
+        (self.build_dir / "CMakeFiles").mkdir(exist_ok=True)
         return cache
 
     def test_cxx_compiler_follows_cc(self) -> None:
@@ -111,6 +120,35 @@ class BuildTests(unittest.TestCase):
         self.assertTrue(cache.exists())
         self.assertNotIn("-G", command)
 
+    def test_earlier_cxx_option_does_not_outlive_its_run(self) -> None:
+        cache = self.write_cache("/no/such/dir/cc", "/no/such/dir/clang++")
+        self.assertNotIn("CMAKE_CXX_COMPILER", " ".join(self.configure("--cc", "/no/such/dir/cc")))
+        self.assertFalse(cache.exists())
+
+    def test_cxx_compiler_that_cmake_chose_is_kept(self) -> None:
+        for cxx_type in ("FILEPATH", "UNINITIALIZED"):
+            with self.subTest(cxx_type=cxx_type):
+                cache = self.write_cache("/no/such/dir/cc", "/no/such/dir/c++", cxx_type)
+                self.configure("--cc", "/no/such/dir/cc")
+                self.assertEqual(cache.exists(), cxx_type == "FILEPATH")
+
+    def test_compiler_with_arguments_is_rejected(self) -> None:
+        for options, environment in (
+            ((), {"CC": "ccache gcc"}),
+            (("--cc", "clang"), {"CXX": "ccache clang++"}),
+            (("--cc", "clang", "--cxx", "clang++;-m32"), {}),
+        ):
+            rejected = self.assertRaisesRegex(ValueError, "CMAKE_.*_COMPILER_LAUNCHER")
+            with self.subTest(options=options, environment=environment), rejected:
+                self.configure(*options, **environment)
+
+    def test_program_path_with_spaces_is_accepted(self) -> None:
+        name = "my clang++.exe" if rs.IS_WINDOWS else "my clang++"
+        compiler = self.build_dir / name
+        compiler.touch()
+        compiler.chmod(0o755)
+        self.assertIn(f"-DCMAKE_CXX_COMPILER={compiler}", self.configure("--cc", "clang", "--cxx", str(compiler)))
+
 
 class MainTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -123,11 +161,17 @@ class MainTests(unittest.TestCase):
         self.binary.touch()
 
     def popen(self, command: list[str], *args, **kwargs):
-        """Start real processes, except that the benchmark and the compilers are Python one-liners."""
-        output = "benchmark output" if command[0] == str(self.binary) else BANNERS.get(command[0])
-        if output:
-            command = [sys.executable, "-c", f"print({output!r})"]
+        """Start real processes, except that the benchmark is a Python one-liner."""
+        if command[0] == str(self.binary):
+            command = [sys.executable, "-c", "print('benchmark output')"]
         return REAL_POPEN(command, *args, **kwargs)
+
+    @staticmethod
+    def run_capture(command: list[str], cwd: Path | None = None) -> str | None:
+        """Answer for the made-up compilers; ask real programs (git, powercfg) once per test process."""
+        if command[0].startswith("/fake/"):
+            return BANNERS.get(command[0]) if command[1] == "--version" else None
+        return real_run_capture(tuple(command), cwd)
 
     def use_compilers(self, cc: str, cxx: str) -> None:
         cache = f"CMAKE_C_COMPILER:FILEPATH={cc}\nCMAKE_CXX_COMPILER:FILEPATH={cxx}\n"
@@ -139,8 +183,9 @@ class MainTests(unittest.TestCase):
         argv += ["--build-dir", str(self.build_dir), "--out", str(self.tmp / "runs"), *options]
         fake_programs = mock.patch.object(subprocess, "Popen", self.popen)
         self.stderr = io.StringIO()
+        captures = mock.patch.object(rs, "run_capture", self.run_capture)
         quiet, errors = contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.stderr)
-        with mock.patch.object(sys, "argv", argv), fake_programs, quiet, errors:
+        with mock.patch.object(sys, "argv", argv), fake_programs, captures, quiet, errors:
             return rs.main()
 
     def run_main(self) -> dict:
@@ -165,6 +210,20 @@ class MainTests(unittest.TestCase):
         self.assertEqual((info["compiler"]["path"], info["compiler"]["id"]), ("/fake/clang", "clang"))
         self.assertEqual((info["cxx_compiler"]["path"], info["cxx_compiler"]["id"]), ("/fake/clang++", "clang"))
         self.assertEqual(info["cxx_compiler"]["version"], "21.1.8")
+
+    def test_generic_driver_names_are_identified_by_their_banner(self) -> None:
+        self.use_compilers("/fake/cc", "/fake/c++")
+        info = self.run_main()
+        self.assertEqual((info["compiler"]["id"], info["cxx_compiler"]["id"]), ("gcc", "gcc"))
+
+    def test_compiler_with_arguments_stops_before_building(self) -> None:
+        argv = ["run_suite.py", "--cc", "ccache gcc", "--pin", "none", "--build-dir", str(self.build_dir)]
+        errors = io.StringIO()
+        options, quiet = mock.patch.object(sys, "argv", argv), contextlib.redirect_stderr(errors)
+        with options, quiet, mock.patch.object(subprocess, "run") as run:
+            self.assertEqual(rs.main(), 2)
+        run.assert_not_called()
+        self.assertIn("ccache gcc", errors.getvalue())
 
     def test_mixed_compiler_families_print_a_warning(self) -> None:
         for cc, cxx, mixed in (
