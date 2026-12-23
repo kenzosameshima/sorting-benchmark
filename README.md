@@ -59,11 +59,14 @@ the environment. It behaves the same on Windows, Ubuntu and WSL:
 python scripts/run_suite.py --profile quick --report
 ```
 
-Profiles: `smoke` (CI), `quick` (sizes 100..10000, 15 reps), `academic`
-(sizes 100..100000, 30 reps). Any option can be overridden (`--seed`, `--sizes`,
-`--repetitions`, `--dataset`, `--cc clang`, ...). Results go to `runs/<label>/`:
+Profiles: `smoke` (CI: 1 process, 5 reps), `quick` (sizes 100..10000, 5 processes of
+5 reps), `academic` (sizes 100..100000, 5 processes of 10 reps). Any option can be
+overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
+`--cc clang`, ...). Results go to `runs/<label>/`:
 
-- `results/results.csv`, `results/summary.csv`: the benchmark output
+- `process-N/results/results.csv` and `summary.csv`: the output of each benchmark
+  process, or directly `results/` when there is only one. Every process sorts the same
+  inputs, so only the times differ between them
 - `run_info.json`: CPU, OS/kernel, WSL flag, C and C++ compilers (banner and target), CMake
   configuration, power plan/governor, git commit and dirty flag, command line,
   pinned CPU and priority
@@ -110,22 +113,32 @@ results stay comparable with earlier runs.
 2. Copy the run directories to one machine and build the cross-platform report:
    `python scripts/build_report.py runs/windows-... runs/wsl-... -o report.html`
 3. Open `report.html`. It shows the environment of each run, integrity checks,
-   interactive curves with error bars, a run-to-run ratio table with bootstrap
-   confidence intervals, and per-cell data-quality flags.
+   interactive curves with error bars, a run-to-run ratio table with confidence
+   intervals, and per-cell data-quality flags.
+
+The ratio table marks a cell only when the 95% interval of the ratio excludes 1 and the
+difference is at least 5%. The interval comes from the variation between processes, so
+each run needs at least 3 of them: repetitions inside one process look much more alike
+than two processes of the same program do. It cannot tell a slower program from a slower
+machine: if load, heat or power management changed between the two runs, repeat both,
+alternating them. The report warns when the speed changed within a run.
 
 The operation counters are deterministic: with the same seed they must be identical
 on every OS and compiler. The report checks this and `build_report.py
 --fail-on-mismatch` exits with status 3 otherwise (this is what CI uses). It also exits
 with 3 when nothing could be compared, when a cell (algorithm, dataset, size) or a
 repetition was measured in only one of the runs (library baselines are exempt), when any
-repetition was INVALID, and when a run has no measured repetition at all. A single run
+repetition was INVALID, when the processes of one run disagree on the counters, and when
+a run has no measured repetition at all. A single run
 has nothing to compare with, so it passes as long as it has valid measurements. The
 reasons are printed on stderr.
 
 Known limitations of the time measurements (also stated in the report):
 
-- The counters are updated inside the timed region, so times include instrumentation
-  overhead that differs per algorithm and per compiler.
+- Times are measured without the operation counters, which are collected in a second,
+  untimed pass. Earlier versions counted inside the timed region, which slowed each
+  algorithm by a different amount: their times are not comparable with current ones, and
+  the report says so when the two are mixed.
 - Each (dataset, size) gets one untimed warm-up pass, but the algorithm order is
   fixed. A first repetition that is still much slower than the rest is flagged as
   *cold start*.
@@ -239,7 +252,7 @@ The benchmark generates:
 
 Detailed CSV header:
 
-- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline
+- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline,time_includes_counters
 
 Summary CSV header:
 
@@ -256,6 +269,8 @@ Notes:
 - For a given size and repetition, every algorithm receives a copy of the same
   `base_dataset`. The detailed CSV records `rep`, `seed`, and `dataset_type` to
   make this pairing explicit.
+- `time_includes_counters` is always `0`. Files without the column come from versions
+  that updated the counters inside the timed region.
 
 ## Metrics
 
@@ -293,7 +308,10 @@ directly only have the `compiler`, `flags` and `seed` columns of the CSV.
 
 Use `--seed` to repeat the same input sequence. Each dataset and size is seeded on
 its own, so an input does not depend on which other datasets or sizes run with it.
-The benchmark exits with a non-zero code if a run, validation or output file fails.
+The benchmark exits with a non-zero code if a run, validation or output file fails. It
+also does so, without touching `results/`, for an invalid argument or when `--max-size`
+excludes every size. The values of `--sizes` must differ and be separated by commas
+without spaces. `--help` lists all options.
 
 - `build/cmake-release/benchmark --seed 12345`
 
@@ -307,7 +325,9 @@ Algorithms are registered once in `src/sorting/registry.c` through
 
 - `name`: stable CSV/test identifier
 - `description`: human-readable algorithm summary
-- `sort`: adapter with the common benchmark/test signature
+- `sort`: adapter with the common benchmark/test signature. `get_sort_algorithms()`
+  returns the build that counts operations and `get_uncounted_sort_algorithms()` the
+  one that is timed
 - `is_quadratic`: enables skip policy for expensive sizes
 - `is_stable`: used by tests that validate stable algorithms
 - `needs_temp_buffer`: documents algorithms such as merge sort
@@ -315,15 +335,17 @@ Algorithms are registered once in `src/sorting/registry.c` through
   the report skips the cross-platform counter check for these, because their
   counters depend on the platform's libc/libstdc++
 
-Both the benchmark runner and the test suite call `get_sort_algorithms()`.
-Adding an algorithm should require one sorting implementation, one adapter entry
-in the registry, and no benchmark/test loop changes.
+Adding an algorithm requires one sorting implementation that updates its counters with
+`COUNT()`, one adapter entry in the registry, and one line in the list of renames in
+`include/sorting.h`, with no benchmark/test loop changes. The unit tests fail if the
+rename is missing.
 
 ## Dataset Generation
 
 `--dump-dataset DIR` exports the first repetition's dataset (the exact input every
 algorithm sorts) to `DIR/<dataset>_<n>.csv` with columns `id,size`, for example
-`benchmark --seed 42 --dataset zipf --sizes 1000 --dump-dataset datasets`.
+`benchmark --seed 42 --dataset zipf --sizes 1000 --dump-dataset datasets`. A directory
+whose name starts with `-` must be written as `./-dir`.
 
 Dataset generation is centralized in `src/data/generator.c`.
 
