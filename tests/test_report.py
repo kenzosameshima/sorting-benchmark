@@ -420,6 +420,26 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(payload["algorithms"], ["bubble", "quick", "heap"])
         self.assertEqual((payload["datasets"], payload["sizes"]), (["random", "zipf"], [7, 100]))
 
+    def test_gate_names_the_run_and_cells_with_invalid_rows(self) -> None:
+        broken = self.with_status(make_rows(), "quick", {3: "INVALID", 4: "SKIPPED", 5: "SKIPPED", 6: "SKIPPED"})
+        code, errors, check, _ = self.gate(make_rows(), broken)
+        self.assertEqual(code, 3)
+        invalid = [line for line in errors.splitlines() if line.startswith("INVALID")]
+        self.assertEqual(invalid, ["INVALID: b: 1 repetition(s) failed validation: quick|random|100"])
+        note = "quick|random|100: repetitions 3, 4, 5, 6 in only one run (INVALID in b)"
+        self.assertEqual(check["examples"], [note])
+
+        code, errors = self.run_main(str(self.tmp / "b"), "--fail-on-mismatch")
+        self.assertEqual((code, errors.splitlines()), (3, invalid))
+
+    def test_gate_rejects_a_run_without_measured_rows(self) -> None:
+        skipped = [{**row, "status": "SKIPPED"} for row in make_rows()]
+        for name, rows in (("empty", []), ("skipped", skipped)):
+            with self.subTest(rows=name):
+                run = write_run(self.tmp / name, rows, name)
+                code, errors = self.run_main(str(run), "--fail-on-mismatch")
+                self.assertEqual((code, errors), (3, f"EMPTY: {name}: no measured repetitions\n"))
+
 
 if __name__ == "__main__":
     unittest.main()

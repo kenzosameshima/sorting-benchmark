@@ -403,7 +403,10 @@ def compare_coverage(a: dict[str, Any], b: dict[str, Any], library_baselines: se
             missing.append(cell_id(*key))
         elif reps_a != reps_b:
             reps = ", ".join(str(rep) for rep in sorted(reps_a ^ reps_b))
-            notes.append(f"{cell_id(*key)}: repetitions {reps} in only one run")
+            invalid = " and ".join(run["name"] for run in (a, b) if key in run["invalid"])
+            notes.append(
+                f"{cell_id(*key)}: repetitions {reps} in only one run" + (f" (INVALID in {invalid})" if invalid else "")
+            )
     return missing, notes
 
 
@@ -419,6 +422,8 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
         notes.append("WSL2 guest: runs inside a VM; clocks and CPU frequency are controlled by the Windows host.")
     if info.get("exit_code") not in (None, 0):
         notes.append(f"Benchmark exited with code {info['exit_code']}.")
+    if not cells:
+        notes.append("No measured repetitions.")
     low = sorted({c["n"] for c in cells.values() if c["n"] < MIN_REPS_WARN})
     if low:
         notes.append(f"Some cells have fewer than {MIN_REPS_WARN} repetitions (min {low[0]}): CIs are wide.")
@@ -665,7 +670,7 @@ def main() -> int:
         "--fail-on-mismatch",
         action="store_true",
         help="exit with status 3 if counters differ across runs, if the runs do not cover the same cells and "
-        "repetitions, or if any repetition was INVALID",
+        "repetitions, if a run has no measured repetition, or if any repetition was INVALID",
     )
     args = parser.parse_args()
 
@@ -679,7 +684,16 @@ def main() -> int:
         print(f"markdown written: {args.markdown}")
 
     failed_checks = [c for c in payload["counter_checks"] if c["status"] != "OK"]
-    problems = failed_checks or any(r["invalid_rows"] for r in payload["runs"])
+    invalid_runs = [run for run in payload["runs"] if run["invalid_rows"]]
+    empty_runs = [run for run in payload["runs"] if not run["measured_rows"]]
+    problems = failed_checks or invalid_runs or empty_runs
+    for run in invalid_runs:
+        cells = ", ".join(run["invalid_cells"])
+        print(
+            f"INVALID: {run['name']}: {run['invalid_rows']} repetition(s) failed validation: {cells}", file=sys.stderr
+        )
+    for run in empty_runs:
+        print(f"EMPTY: {run['name']}: no measured repetitions", file=sys.stderr)
     for check in failed_checks:
         a, b = (payload["runs"][check[side]]["name"] for side in ("a", "b"))
         print(
