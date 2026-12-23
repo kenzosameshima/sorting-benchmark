@@ -2,7 +2,9 @@
 
 import csv
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,13 +19,14 @@ class BenchmarkCliTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def run_benchmark(self, *args):
+    def run_benchmark(self, *args, **options):
         return subprocess.run(
             [BENCHMARK, "--seed", "42", "--repetitions", "1", *args],
             cwd=self.tmp,
             capture_output=True,
             text=True,
             check=False,
+            **options,
         )
 
     def test_seed_reproduces_dataset_whatever_else_runs(self):
@@ -60,6 +63,47 @@ class BenchmarkCliTest(unittest.TestCase):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
 
         self.assertNotEqual(self.run_benchmark("--sizes", "10").returncode, 0)
+
+    def test_result_file_that_cannot_be_opened_keeps_the_other_one(self):
+        results = self.tmp / "results"
+
+        for blocked, other in (("summary.csv", "results.csv"), ("results.csv", "summary.csv")):
+            for previous in ("previous results", None):
+                with self.subTest(blocked=blocked, previous=previous):
+                    shutil.rmtree(results, ignore_errors=True)
+                    (results / blocked).mkdir(parents=True)
+                    if previous:
+                        (results / other).write_text(previous)
+
+                    result = self.run_benchmark("--sizes", "10")
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"results/{blocked}", result.stderr)
+                    if previous:
+                        self.assertEqual((results / other).read_text(), previous)
+                    else:
+                        self.assertFalse((results / other).exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "needs an enforced address space limit")
+    def test_allocation_failure_keeps_previous_results(self):
+        def limit_memory():
+            import resource
+
+            resource.setrlimit(resource.RLIMIT_AS, (2**30, 2**30))
+
+        if subprocess.run([BENCHMARK, "--help"], capture_output=True, preexec_fn=limit_memory, check=False).returncode:
+            self.skipTest("the program cannot start with this limit (sanitizer build)")
+
+        self.run_benchmark("--sizes", "10")
+        before = (self.tmp / "results" / "results.csv").read_text()
+
+        for args in (["--sizes", "10,2147483647"], ["--sizes", "10", "--repetitions", "2147483647"]):
+            with self.subTest(args=args):
+                result = self.run_benchmark(*args, preexec_fn=limit_memory, timeout=30)
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Failed to allocate", result.stderr)
+                self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
 
     def test_unwritable_dataset_dump_exits_nonzero(self):
         (self.tmp / "not_a_dir").write_text("")

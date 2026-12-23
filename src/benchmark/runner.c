@@ -32,18 +32,12 @@ static int get_repetitions_for_size(int n) {
   return 3;
 }
 
-static int should_run_size(int n, int max_size) {
-  return max_size <= 0 || n <= max_size;
+static int get_repetitions(const BenchmarkConfig *config, int n) {
+  return config->repetitions > 0 ? config->repetitions : get_repetitions_for_size(n);
 }
 
-static int has_size_to_run(const int sizes[], int size_count, int max_size) {
-  for (int s = 0; s < size_count; s++) {
-    if (should_run_size(sizes[s], max_size)) {
-      return 1;
-    }
-  }
-
-  return 0;
+static int should_run_size(int n, int max_size) {
+  return max_size <= 0 || n <= max_size;
 }
 
 static double now_seconds(void) {
@@ -104,6 +98,45 @@ static void format_timestamp(char buffer[], size_t size) {
   }
 }
 
+typedef struct {
+  Image *base_dataset;
+  Image *work_array;
+  Image *temp_buffer;
+  AlgorithmResult *results;
+} RunBuffers;
+
+static void free_run_buffers(const RunBuffers *buffers, int algorithm_count) {
+  if (buffers->results) {
+    free_algorithm_results(buffers->results, algorithm_count);
+  }
+  free(buffers->results);
+  free(buffers->base_dataset);
+  free(buffers->work_array);
+  free(buffers->temp_buffer);
+}
+
+static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n, int repetitions) {
+  buffers->base_dataset = checked_malloc_array((size_t)n, sizeof(Image));
+  buffers->work_array = checked_malloc_array((size_t)n, sizeof(Image));
+  buffers->temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
+  buffers->results = checked_malloc_array((size_t)algorithm_count, sizeof(*buffers->results));
+
+  if (buffers->results &&
+      !initialize_algorithm_results(buffers->results, algorithm_count, repetitions)) {
+    free(buffers->results);
+    buffers->results = NULL;
+  }
+
+  if (!buffers->base_dataset || !buffers->work_array || !buffers->temp_buffer ||
+      !buffers->results) {
+    fprintf(stderr, "Failed to allocate memory for benchmark (n=%d, repetitions=%d).\n", n, repetitions);
+    free_run_buffers(buffers, algorithm_count);
+    return 0;
+  }
+
+  return 1;
+}
+
 static int run_size(const BenchmarkConfig *config,
                     const SortAlgorithm algorithms[],
                     int algorithm_count,
@@ -111,32 +144,23 @@ static int run_size(const BenchmarkConfig *config,
                     DatasetType dataset_type,
                     const char *timestamp,
                     const ResultFiles *files) {
-  int repetitions = config->repetitions > 0 ? config->repetitions : get_repetitions_for_size(n);
+  int repetitions = get_repetitions(config, n);
   const char *dataset_name = dataset_type_name(dataset_type);
-  Image *base_dataset = checked_malloc_array((size_t)n, sizeof(Image));
-  Image *work_array = checked_malloc_array((size_t)n, sizeof(Image));
-  Image *temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
-  AlgorithmResult *results = checked_malloc_array((size_t)algorithm_count, sizeof(*results));
+  RunBuffers buffers;
+  Image *base_dataset;
+  Image *work_array;
+  Image *temp_buffer;
+  AlgorithmResult *results;
   Rng rng;
   int ok = 1;
 
-  if (!base_dataset || !work_array || !temp_buffer || !results) {
-    fprintf(stderr, "Failed to allocate memory for benchmark (n=%d).\n", n);
-    free(base_dataset);
-    free(work_array);
-    free(temp_buffer);
-    free(results);
+  if (!allocate_run_buffers(&buffers, algorithm_count, n, repetitions)) {
     return 0;
   }
-
-  if (!initialize_algorithm_results(results, algorithm_count, repetitions)) {
-    fprintf(stderr, "Failed to allocate benchmark results (n=%d).\n", n);
-    free(base_dataset);
-    free(work_array);
-    free(temp_buffer);
-    free(results);
-    return 0;
-  }
+  base_dataset = buffers.base_dataset;
+  work_array = buffers.work_array;
+  temp_buffer = buffers.temp_buffer;
+  results = buffers.results;
 
   for (int a = 0; a < algorithm_count; a++) {
     if (algorithms[a].is_quadratic && n > config->skip_quadratic_after) {
@@ -250,12 +274,39 @@ static int run_size(const BenchmarkConfig *config,
     ok = 0;
   }
 
-  free_algorithm_results(results, algorithm_count);
-  free(results);
-  free(base_dataset);
-  free(work_array);
-  free(temp_buffer);
+  free_run_buffers(&buffers, algorithm_count);
   return ok;
+}
+
+/*
+ * Opening the result files erases the previous results, so first check that at
+ * least one size runs and that the memory for each one can be allocated.
+ */
+static int check_sizes(const BenchmarkConfig *config,
+                       const int sizes[],
+                       int size_count,
+                       int algorithm_count) {
+  int runnable = 0;
+
+  for (int s = 0; s < size_count; s++) {
+    RunBuffers buffers;
+
+    if (!should_run_size(sizes[s], config->max_size)) {
+      continue;
+    }
+    if (!allocate_run_buffers(&buffers, algorithm_count, sizes[s], get_repetitions(config, sizes[s]))) {
+      return 0;
+    }
+    free_run_buffers(&buffers, algorithm_count);
+    runnable++;
+  }
+
+  if (runnable == 0) {
+    fprintf(stderr, "No size to run: every size is above --max-size %d.\n", config->max_size);
+    return 0;
+  }
+
+  return 1;
 }
 
 int run_experiments(const BenchmarkConfig *config) {
@@ -291,13 +342,8 @@ int run_experiments(const BenchmarkConfig *config) {
   }
   algorithm_count = (int)algorithm_count_size;
 
-  /* Checked first because opening the result files erases the previous results. */
-  if (!has_size_to_run(sizes, size_count, config->max_size)) {
-    fprintf(stderr, "No size to run: every size is above --max-size %d.\n", config->max_size);
-    return 0;
-  }
-
-  if (!open_result_files(&files, "results")) {
+  if (!check_sizes(config, sizes, size_count, algorithm_count) ||
+      !open_result_files(&files, "results")) {
     return 0;
   }
 
