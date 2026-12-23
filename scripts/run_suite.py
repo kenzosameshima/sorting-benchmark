@@ -174,8 +174,9 @@ def cmake_cache_value(build_dir: Path, name: str) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def compiler_info(build_dir: Path) -> dict[str, Any]:
-    cc = cmake_cache_value(build_dir, "CMAKE_C_COMPILER")
+def compiler_info(build_dir: Path, language: str = "C") -> dict[str, Any]:
+    """Describe the compiler CMake uses for a language ("C" or "CXX")."""
+    cc = cmake_cache_value(build_dir, f"CMAKE_{language}_COMPILER")
     info: dict[str, Any] = {"path": cc}
     if not cc:
         return info
@@ -194,6 +195,14 @@ def compiler_info(build_dir: Path) -> dict[str, Any]:
     else:
         info["id"] = Path(cc).stem
     return info
+
+
+def compiler_family(path: str | None) -> str | None:
+    """Return "gcc" or "clang", whatever the driver is called (cc and c++ are usually links to one), or None."""
+    banner = (run_capture([path, "--version"]) or "").lower() if path else ""
+    if "clang" in banner:
+        return "clang"
+    return "gcc" if "free software foundation" in banner else None
 
 
 # ---------------------------------------------------------------------------
@@ -313,9 +322,47 @@ def pick_generator() -> str | None:
     return None
 
 
+def matching_cxx(cc: str) -> str | None:
+    """C++ driver of the same toolchain as a GCC or Clang C driver, or None for any other name.
+
+    Keeps the directory, target prefix, version suffix and extension: /usr/bin/gcc-14 -> /usr/bin/g++-14.
+    """
+    match = re.fullmatch(r"(|.*[-/\\])(gcc|clang)(-?\d[\d.]*)?(\.exe)?", cc, re.IGNORECASE)
+    if not match:
+        return None
+    prefix, driver, version, extension = match.groups(default="")
+    return prefix + {"gcc": "g++", "clang": "clang++"}[driver.lower()] + version + extension
+
+
+def discard_stale_cache(build_dir: Path, compilers: dict[str, str]) -> None:
+    """Start the build directory afresh if it was configured with other compilers.
+
+    When a compiler changes, CMake deletes its cache but restores only the variables that changed.
+    Switching just the C++ compiler would silently reset the C compiler to CMake's default.
+    """
+
+    def location(compiler: str) -> str:
+        directory, name = os.path.split(shutil.which(compiler) or compiler)
+        return os.path.normcase(os.path.join(os.path.realpath(directory), name))
+
+    for variable, compiler in compilers.items():
+        cached = cmake_cache_value(build_dir, variable)
+        if cached and location(cached) != location(compiler):
+            log(f"{variable} changes from {cached} to {compiler}: configuring {build_dir} from scratch")
+            (build_dir / "CMakeCache.txt").unlink()
+            shutil.rmtree(build_dir / "CMakeFiles", ignore_errors=True)
+            return
+
+
 def build(args: argparse.Namespace, build_dir: Path) -> None:
     cc = args.cc or os.environ.get("CC") or ("gcc" if shutil.which("gcc") else "clang")
-    configure = ["cmake", "-S", str(PROJECT_ROOT), "-B", str(build_dir), f"-DCMAKE_C_COMPILER={cc}"]
+    cxx = args.cxx or os.environ.get("CXX") or matching_cxx(cc)
+    compilers = {"CMAKE_C_COMPILER": cc}
+    if cxx:  # otherwise CMake looks for a C++ compiler itself
+        compilers["CMAKE_CXX_COMPILER"] = cxx
+    discard_stale_cache(build_dir, compilers)
+    configure = ["cmake", "-S", str(PROJECT_ROOT), "-B", str(build_dir)]
+    configure += [f"-D{variable}={compiler}" for variable, compiler in compilers.items()]
     if not (build_dir / "CMakeCache.txt").exists():
         generator = args.generator or pick_generator()
         if generator:
@@ -346,6 +393,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "runs")
     p.add_argument("--build-dir", type=Path)
     p.add_argument("--cc", help="C compiler (default: $CC, then gcc, then clang)")
+    p.add_argument("--cxx", help="C++ compiler (default: $CXX, then the one matching a gcc or clang C compiler)")
     p.add_argument("--generator", help="CMake generator (default: Ninja, else a Makefiles flavour)")
     p.add_argument("--pin", default="auto", help="auto (default), none, or a logical CPU index")
     p.add_argument("--no-priority", action="store_true", help="do not raise process priority")
@@ -379,7 +427,15 @@ def main() -> int:
         print(f"[run_suite] benchmark binary not found: {binary}", file=sys.stderr)
         return 2
 
-    compiler = compiler_info(build_dir)
+    compiler, cxx_compiler = compiler_info(build_dir), compiler_info(build_dir, "CXX")
+    families = compiler_family(compiler["path"]), compiler_family(cxx_compiler["path"])
+    if None not in families and families[0] != families[1]:
+        print(
+            f"[run_suite] warning: C is compiled with {families[0]} ({compiler['path']}) but C++ with "
+            f"{families[1]} ({cxx_compiler['path']}): std_sort and std_stable_sort are not comparable "
+            "with the C algorithms. Use --cxx to choose the C++ compiler.",
+            file=sys.stderr,
+        )
     started = dt.datetime.now().astimezone()
     label = args.label or "-".join(
         [os_tag(), f"{compiler.get('id') or 'cc'}{compiler.get('version') or ''}", started.strftime("%Y%m%d-%H%M")]
@@ -415,6 +471,7 @@ def main() -> int:
             "sanitize": cmake_cache_value(build_dir, "SB_SANITIZE"),
         },
         "compiler": compiler,
+        "cxx_compiler": cxx_compiler,
         "system": {
             "os_tag": os_tag(),
             "os": os_description(),
