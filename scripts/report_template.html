@@ -129,6 +129,7 @@ summary { cursor: pointer; font-weight: 600; }
     <div class="tip" id="tip" hidden></div>
   </div>
   <p class="hint" id="chart-hint"></p>
+  <p class="hint" id="skipped" hidden></p>
 
   <div id="cross-section">
     <h2>Run-to-run comparison</h2>
@@ -222,6 +223,7 @@ const colorOf = (alg) => `var(${COLORED.has(alg) ? `--alg-${alg}` : `--extra-${[
 const DASHES = ["", "7 4", "2 3", "9 3 2 3"];
 const MARKERS = ["circle", "square", "triangle", "diamond"];
 
+// internal: counted inside our own sorts, so library functions cannot report it.
 const METRICS = {
   time_median: { label: "Time · median", fmt: fmtTime, bars: "interquartile range (Q1–Q3)",
     get: (c) => ({ v: c.median, lo: c.q1, hi: c.q3 }) },
@@ -234,9 +236,10 @@ const METRICS = {
   vs_baseline: { label: () => `Time relative to ${DATA.baseline} (paired median ratio)`, fmt: fmtRatio, bars: "bootstrap 95% CI",
     get: (c) => (c.vs_baseline ? { v: c.vs_baseline.ratio, lo: c.vs_baseline.lo, hi: c.vs_baseline.hi } : null) },
   comparisons: { label: "Comparisons (mean)", fmt: fmtCount, bars: null, get: (c) => ({ v: c.comparisons }) },
-  swaps: { label: "Swaps (mean)", fmt: fmtCount, bars: null, get: (c) => ({ v: c.swaps }) },
-  movements: { label: "Movements (mean)", fmt: fmtCount, bars: null, get: (c) => ({ v: c.movements }) },
+  swaps: { label: "Swaps (mean)", fmt: fmtCount, bars: null, internal: true, get: (c) => ({ v: c.swaps }) },
+  movements: { label: "Movements (mean)", fmt: fmtCount, bars: null, internal: true, get: (c) => ({ v: c.movements }) },
 };
+const isObservable = (run, alg) => !(METRICS[state.metric].internal && (run.library_baselines || []).includes(alg));
 const metricLabel = (m) => (typeof METRICS[m].label === "function" ? METRICS[m].label() : METRICS[m].label);
 
 const state = {
@@ -291,14 +294,19 @@ function renderChecks() {
   if (DATA.counter_checks.length === 0) add("note", "Single run: counters cannot be cross-checked against another platform. Add a second run to enable this check.");
   for (const c of DATA.counter_checks) {
     const a = DATA.runs[c.a].name, b = DATA.runs[c.b].name;
-    if (c.compared === 0) add("note", `${a} vs ${b}: no repetition in common to compare.`);
-    else if (c.mismatches === 0) add("ok", `Counters identical between ${a} and ${b}`, `${c.compared} repetitions compared (comparisons, swaps and movements match exactly): same datasets were sorted by the same algorithms.`);
-    else add("fail", `Counters differ between ${a} and ${b}: ${c.mismatches} of ${c.compared} repetitions`, c.examples.join(" · "));
+    const missing = c.missing || [];
+    if (c.mismatches) add("fail", `Counters differ between ${a} and ${b}: ${c.mismatches} of ${c.compared} repetitions`, c.examples.join(" · "));
+    else if (c.compared) add("ok", `Counters identical between ${a} and ${b}`, `${c.compared} repetitions compared (comparisons, swaps and movements match exactly): same datasets were sorted by the same algorithms.`);
+    else if (!missing.length) add("note", `${a} vs ${b}: no repetition in common to compare.`);
+    if (!c.mismatches && c.examples.length) add("fail", `Some repetitions exist in only one of ${a} and ${b}`, c.examples.join(" · "));
+    if (missing.length) add("fail", `${missing.length} cell(s) measured in only one of ${a} and ${b}`, missing.map((id) => id.replaceAll("|", " / ")).join(", "));
   }
+  const measured = (run) => (run.measured_rows === undefined ? Object.keys(run.cells).length : run.measured_rows);
   for (const run of DATA.runs) {
     if (run.invalid_rows) add("fail", `${run.name}: ${run.invalid_rows} repetition(s) produced an unsorted result or a corrupted permutation (INVALID).`);
+    if (!measured(run)) add("note", `${run.name}: there are no measurements in this run.`);
   }
-  if (DATA.runs.every((r) => !r.invalid_rows)) add("ok", "Every measured repetition passed validation (sorted output and id permutation).");
+  if (DATA.runs.some(measured) && DATA.runs.every((r) => !r.invalid_rows)) add("ok", "Every measured repetition passed validation (sorted output and id permutation).");
   for (const w of DATA.warnings) add("note", w);
 }
 
@@ -333,7 +341,7 @@ function toggle(glyph, label, set, key) {
   btn.addEventListener("click", () => {
     if (set.has(key)) { if (set.size > 1) set.delete(key); } else set.add(key);
     btn.setAttribute("aria-pressed", set.has(key) ? "true" : "false");
-    renderChart(); renderQuality();
+    renderExplore(); renderQuality();
   });
   return btn;
 }
@@ -375,13 +383,14 @@ function collectSeries() {
     if (!state.runs.has(run.index)) continue;
     for (const alg of DATA.algorithms) {
       if (!state.algs.has(alg)) continue;
-      const pts = [];
+      const pts = [], observable = isObservable(run, alg);
       for (const size of DATA.sizes) {
         const cell = run.cells[cellKey(alg, state.dataset, size)];
-        const m = cell ? metric.get(cell) : null;
-        if (m && m.v !== null && Number.isFinite(m.v)) pts.push({ size, cell, ...m });
+        const m = !cell ? null : observable ? metric.get(cell) : { v: null };
+        if (m && !observable) pts.push({ size, cell, ...m });
+        else if (m && m.v !== null && Number.isFinite(m.v)) pts.push({ size, cell, ...m });
       }
-      if (pts.length) series.push({ run, alg, pts });
+      if (pts.length) series.push({ run, alg, pts, observable });
     }
   }
   return series;
@@ -394,13 +403,14 @@ function renderChart() {
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.replaceChildren();
   const metric = METRICS[state.metric];
-  const series = collectSeries();
+  const allSeries = collectSeries(), series = allSeries.filter((sr) => sr.observable);
   const log = state.scale === "log";
   const showBars = state.bars && metric.bars;
   $("#chart-hint").textContent = (metric.bars ? `Bars: ${state.bars ? metric.bars : "hidden"}. ` : "") +
-    (log ? "Points with a value of 0 cannot be drawn on a log axis. " : "") + "Hover or tap the chart for exact values.";
+    (log ? "Points with a value of 0 cannot be drawn on a log axis. " : "") + "Hover or tap the chart for exact values." +
+    (series.length < allSeries.length ? " Library functions do not expose this counter, so they are not plotted." : "");
   svg.setAttribute("aria-label", `${metricLabel(state.metric)} by input size, dataset ${state.dataset}`);
-  if (!series.length) { svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, "No data for this selection")); chartGeometry = null; return; }
+  if (!series.length) { svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, allSeries.length ? "Not observable for library functions" : "No data for this selection")); chartGeometry = null; return; }
 
   const values = [];
   for (const sr of series) for (const p of sr.pts) {
@@ -458,7 +468,7 @@ function renderChart() {
   const guide = s("line", { class: "guide", y1: M.t, y2: height - M.b, visibility: "hidden" });
   const overlay = s("rect", { x: M.l, y: M.t, width: width - M.l - M.r, height: height - M.t - M.b, fill: "transparent" });
   svg.append(guide, overlay);
-  chartGeometry = { px, py, width, height, series, guide, overlay, metric };
+  chartGeometry = { px, py, width, height, series: allSeries, guide, overlay, metric };
   const onMove = (event) => showTip(event, box);
   overlay.addEventListener("pointermove", onMove);
   overlay.addEventListener("pointerdown", onMove);
@@ -481,13 +491,16 @@ function showTip(event, box) {
     if (!byAlg.has(sr.alg)) byAlg.set(sr.alg, new Map());
     byAlg.get(sr.alg).set(sr.run, p);
   }
-  // Fastest first, by the first visible run that measured the algorithm.
-  const firstValue = (points) => points.get(runs.find((r) => points.has(r))).v;
-  const rows = [...byAlg].sort((a, b) => firstValue(a[1]) - firstValue(b[1]));
+  // Lowest value first, by the first visible run that has one; unobservable counters go last.
+  const sortValue = (points) => {
+    const p = runs.map((r) => points.get(r)).find((q) => q && q.v !== null);
+    return p ? p.v : Number.MAX_VALUE;
+  };
+  const rows = [...byAlg].sort((a, b) => sortValue(a[1]) - sortValue(b[1]));
   // Repetitions are stated once per run; a cell with fewer of them says so itself.
   const repsOf = new Map(runs.map((r) => [r, Math.max(0, ...rows.map(([, points]) => (points.has(r) ? points.get(r).cell.n : 0)))]));
   const manyRuns = DATA.runs.length > 1;
-  const cellOf = (run, p) => (p
+  const cellOf = (run, p) => (p && p.v === null ? h("span", { class: "cell dim", text: "not observable" }) : p
     ? h("span", { class: "cell" }, g.metric.fmt(p.v), " ",
       h("span", { class: "dim cv", text: (p.cell.n < repsOf.get(run) ? `${p.cell.n} reps · ` : "") + pct(p.cell.cv) }))
     : h("span", { class: "cell dim", text: "–" }));
@@ -500,7 +513,9 @@ function showTip(event, box) {
       rows.map(([alg, points]) => [
         h("span", { class: "swatch", style: `background:${colorOf(alg)}` }),
         h("b", { text: alg }),
-        runs.map((r) => cellOf(r, points.get(r)))])));
+        [...points.values()].every((p) => p.v === null)
+          ? h("span", { class: "dim", style: "grid-column:3/-1;text-align:right", text: "not observable" })
+          : runs.map((r) => cellOf(r, points.get(r)))])));
   tip.hidden = false;
   tip.classList.remove("stacked");
   if (tip.scrollWidth > tip.clientWidth) tip.classList.add("stacked");
@@ -513,6 +528,38 @@ function showTip(event, box) {
   left = Math.max(4, boxRect.left + 4, Math.min(left, view.clientWidth - tw - 4));
   top = Math.max(4, Math.min(Math.max(top, boxRect.top + 4), view.clientHeight - th - 4));
   tip.style.left = left - boxRect.left - box.clientLeft + "px"; tip.style.top = top - boxRect.top - box.clientTop + "px";
+}
+
+/* ---------- cells without measurements ---------- */
+function skippedOf(run) {
+  const inDataset = (id) => id.split("|")[1] === state.dataset;
+  let ids;
+  if (run.skipped_cells) ids = Object.keys(run.skipped_cells).filter(inDataset);
+  else { // older data: a size that the run measured with other algorithms
+    const sizes = new Set(Object.values(run.cells).filter((c) => c.dataset === state.dataset).map((c) => c.size));
+    ids = DATA.algorithms.flatMap((alg) => [...sizes].map((size) => cellKey(alg, state.dataset, size))).filter((id) => !run.cells[id]);
+  }
+  const byAlg = new Map();
+  for (const id of ids) {
+    const [alg, , size] = id.split("|");
+    if (DATA.algorithms.includes(alg) && !state.algs.has(alg)) continue;
+    byAlg.set(alg, [...(byAlg.get(alg) || []), Number(size)]);
+  }
+  return [...byAlg].map(([alg, sizes]) => `${alg} (${sizes.sort((a, b) => a - b).map(fmtSize).join(", ")})`).join(", ");
+}
+function renderSkipped() {
+  const runsByText = new Map();
+  for (const run of DATA.runs) {
+    const text = state.runs.has(run.index) ? skippedOf(run) : "";
+    if (text) runsByText.set(text, [...(runsByText.get(text) || []), run.name]);
+  }
+  const node = $("#skipped");
+  node.hidden = !runsByText.size;
+  node.replaceChildren(
+    h("b", { text: `Not measured on ${state.dataset}: ` }),
+    [...runsByText].map(([text, names]) => (names.length === state.runs.size ? text : `${names.join(", ")}: ${text}`)).join("; "),
+    ". Quadratic algorithms are skipped above the size given by ", h("code", { text: "--skip-quadratic-after" }),
+    "; a cell that failed validation has no value either.");
 }
 
 /* ---------- run-to-run comparison ---------- */
@@ -588,7 +635,8 @@ function renderQuality() {
 }
 
 /* ---------- boot ---------- */
-function renderAll() { renderChart(); renderCross(); renderQuality(); }
+function renderExplore() { renderChart(); renderSkipped(); }
+function renderAll() { renderExplore(); renderCross(); renderQuality(); }
 renderHeader(); renderRuns(); renderChecks(); renderControls(); renderAll();
 if (typeof ResizeObserver !== "undefined") {
   let last = 0;
