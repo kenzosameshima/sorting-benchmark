@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import json
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -64,6 +68,12 @@ def make_rows(scale: float = 1.0, comparisons_shift: int = 0) -> list[dict]:
     return rows
 
 
+def write_text_py38(self: Path, data: str, encoding: str | None = None, errors: str | None = None) -> int:
+    """Path.write_text as it was before Python 3.10 added the newline parameter."""
+    with self.open("w", encoding=encoding, errors=errors) as handle:
+        return handle.write(data)
+
+
 class StatisticsTests(unittest.TestCase):
     def test_t_critical_table_and_tail(self) -> None:
         self.assertAlmostEqual(br.t_critical(1), 12.706)
@@ -96,6 +106,14 @@ class ReportTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
+
+    def run_main(self, *args: str) -> tuple[int, str]:
+        """Run main() writing under self.tmp and return (exit code, stderr)."""
+        argv = ["build_report.py", *args, "--output", str(self.tmp / "report.html")]
+        errors = io.StringIO()
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        with mock.patch.object(sys, "argv", argv), quiet, contextlib.redirect_stderr(errors):
+            return br.main(), errors.getvalue()
 
     def payload(self, *runs: Path):
         return br.build_payload([br.load_run(r) for r in runs], "quick", "T")
@@ -204,6 +222,255 @@ class ReportTests(unittest.TestCase):
         run = write_run(self.tmp / "a", make_rows(), "a")
         payload = self.payload(run / "results" / "results.csv")
         self.assertEqual(len(payload["runs"]), 1)
+
+    def test_csv_in_the_current_directory_has_a_name(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "a")
+        previous = os.getcwd()
+        os.chdir(run / "results")
+        try:
+            loaded = br.load_run(Path("results.csv"))
+        finally:
+            os.chdir(previous)  # before tearDown: Windows cannot delete the current directory
+        self.assertEqual(loaded["name"], "results.csv")
+
+    def test_main_writes_html_and_markdown_with_lf_on_python_38(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "my-run")
+        html, markdown = self.tmp / "out" / "report.html", self.tmp / "out" / "summary.md"
+        argv = ["build_report.py", str(run), "--output", str(html), "--markdown", str(markdown)]
+        old_write_text = mock.patch.object(Path, "write_text", write_text_py38)
+        with mock.patch.object(sys, "argv", argv), old_write_text, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(br.main(), 0)
+        for output in (html, markdown):
+            content = output.read_bytes()
+            self.assertIn(b"my-run", content)
+            self.assertNotIn(b"\r", content)
+
+    def gate(self, rows_a: list[dict], rows_b: list[dict]) -> tuple[int, str, dict, str]:
+        """--fail-on-mismatch on two runs: (exit code, stderr, counter check, Markdown)."""
+        a, b = write_run(self.tmp / "a", rows_a, "a"), write_run(self.tmp / "b", rows_b, "b")
+        markdown = self.tmp / "summary.md"
+        code, errors = self.run_main(str(a), str(b), "--fail-on-mismatch", "--markdown", str(markdown))
+        return code, errors, self.payload(a, b)["counter_checks"][0], markdown.read_text(encoding="utf-8")
+
+    def test_gate_accepts_equal_runs_and_a_single_run(self) -> None:
+        code, _, check, markdown = self.gate(make_rows(), make_rows(2.0))
+        self.assertEqual((code, check["status"], check["missing"]), (0, "OK", []))
+        self.assertIn("**OK**", markdown)
+        self.assertEqual(self.run_main(str(self.tmp / "a"), "--fail-on-mismatch")[0], 0)
+
+    def test_gate_rejects_different_counters(self) -> None:
+        code, _, check, markdown = self.gate(make_rows(), make_rows(comparisons_shift=1))
+        self.assertEqual((code, check["status"]), (3, "MISMATCH"))
+        self.assertIn("**MISMATCH**", markdown)
+
+    def test_gate_rejects_runs_with_nothing_in_common(self) -> None:
+        code, errors, check, markdown = self.gate(make_rows(), [{**row, "size": 200} for row in make_rows()])
+        self.assertEqual((code, check["status"], check["compared"]), (3, "INCOMPLETE", 0))
+        self.assertEqual(
+            check["missing"], ["bubble|random|100", "bubble|random|200", "quick|random|100", "quick|random|200"]
+        )
+        self.assertIn("**INCOMPLETE**", markdown)
+        self.assertIn("quick|random|200", errors)
+
+    def test_gate_rejects_a_cell_missing_from_one_run(self) -> None:
+        code, errors, check, markdown = self.gate(
+            make_rows(), [row for row in make_rows() if row["algorithm"] != "bubble"]
+        )
+        self.assertEqual((code, check["status"], check["missing"]), (3, "INCOMPLETE", ["bubble|random|100"]))
+        self.assertIn("bubble|random|100", errors)
+        self.assertIn("**INCOMPLETE**", markdown)
+
+    def test_gate_rejects_a_repetition_missing_from_one_run(self) -> None:
+        code, errors, check, _ = self.gate(make_rows(), make_rows()[:-1])
+        self.assertEqual((code, check["status"], check["missing"]), (3, "INCOMPLETE", []))
+        self.assertIn("bubble|random|100: repetitions 6 in only one run", errors)
+
+    def test_gate_accepts_cells_skipped_in_both_runs_only(self) -> None:
+        skipped = [
+            {"algorithm": "bubble", "size": 9000, "rep": 1, "dataset_type": "random", "status": "SKIPPED"},
+        ]
+        measured = [{**row, "size": 9000} for row in make_rows() if row["algorithm"] == "bubble"]
+        self.assertEqual(self.gate(make_rows() + skipped, make_rows() + skipped)[0], 0)
+        code, _, check, _ = self.gate(make_rows() + skipped, make_rows() + measured)
+        self.assertEqual((code, check["missing"]), (3, ["bubble|random|9000"]))
+
+    def test_gate_ignores_missing_library_baselines(self) -> None:
+        library = [{**row, "algorithm": "qsort"} for row in make_rows() if row["algorithm"] == "quick"]
+        code, _, check, _ = self.gate(make_rows() + library, make_rows())
+        self.assertEqual((code, check["missing"]), (0, []))
+
+    def assert_rejected(self, run: Path, *fragments: str) -> None:
+        """main() must stop with a one-line error that contains every fragment."""
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(str(run))
+        message = str(caught.exception.code)
+        self.assertTrue(message.startswith("error: "), message)
+        self.assertNotIn("\n", message)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+
+    def test_html_comment_and_script_in_run_info_stay_inside_the_data(self) -> None:
+        name = "<!--<script> __REPORT_TITLE__"
+        run = write_run(self.tmp / "a", make_rows(), name)
+        html = br.render_html(br.build_payload([br.load_run(run)], "quick", 'say "hi"'))
+        script = html[html.index("const DATA = ") + len("const DATA = ") :]
+        self.assertNotIn("<!--<script>", html)
+        self.assertEqual(json.JSONDecoder().raw_decode(script)[0]["runs"][0]["name"], name)
+
+    def test_bad_csv_values_name_the_file_and_line(self) -> None:
+        for column, value in (
+            ("time", "nan"),
+            ("time", "inf"),
+            ("time", "-1"),
+            ("time", "1e-320"),  # would overflow a ratio to infinity
+            ("time", "fast"),
+            ("rep", "x"),
+            ("size", ""),
+            ("comparisons", "NA"),
+            ("status", "BROKEN"),
+            ("algorithm", "a|b"),
+        ):
+            with self.subTest(column=column, value=value):
+                rows = make_rows()
+                rows[1][column] = value
+                self.assert_rejected(write_run(self.tmp / "a", rows), "results.csv:3:", column)
+
+    def test_truncated_csv_row_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        with (run / "results" / "results.csv").open("a", encoding="utf-8") as handle:
+            handle.write("quick,100,7,42")
+        self.assert_rejected(run, "results.csv:14:")
+
+    def test_missing_csv_column_is_named(self) -> None:
+        rows = [{k: v for k, v in row.items() if k != "swaps"} for row in make_rows()]
+        run = write_run(self.tmp / "a", rows, header=[name for name in HEADER if name != "swaps"])
+        self.assert_rejected(run, "results.csv", "swaps")
+
+    def test_duplicate_repetition_is_rejected(self) -> None:
+        self.assert_rejected(
+            write_run(self.tmp / "a", make_rows() + make_rows()[:1]), "results.csv:14:", "quick|random|100", "rep 1"
+        )
+
+    def test_undecodable_csv_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        (run / "results" / "results.csv").write_bytes(b"\xff\xfe")
+        self.assert_rejected(run, "results.csv")
+
+    def test_unusable_run_info_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        for content in (
+            "{",
+            "[1]",
+            "null",
+            '{"x": NaN}',
+            '{"x": 1e999}',
+            '{"git": "main"}',
+            '{"label": 3}',
+            '{"git": {"commit": 12}}',
+            '{"system": {"cpu_model": ["x"]}}',
+            '{"system": {"logical_cpus": "8"}}',
+            '{"system": {"memory_bytes": true}}',
+            '{"system": {"is_wsl": "no"}}',
+            '{"system": {"power": "fast"}}',
+            '{"system": {"power": {"plan": {}}}}',
+            '{"compiler": {"target": 1}}',
+            '{"cmake": {"generator": []}}',
+            '{"pinning": {"cpu": "1"}}',
+            '{"duration_seconds": "1"}',
+            '{"exit_code": {}}',
+            '{"benchmark_args": 5}',
+            '{"benchmark_args": "--seed 42"}',
+            '{"benchmark_args": ["--seed", 42]}',
+        ):
+            with self.subTest(content=content):
+                (run / "run_info.json").write_text(content, encoding="utf-8")
+                self.assert_rejected(run, "run_info.json")
+
+    def test_utf8_byte_order_mark_is_accepted(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "with-bom")
+        for file in (run / "results" / "results.csv", run / "run_info.json"):
+            file.write_bytes(b"\xef\xbb\xbf" + file.read_bytes())
+        loaded = br.load_run(run)
+        self.assertEqual((loaded["label"], len(loaded["rows"])), ("with-bom", 2))
+
+    def test_null_sections_are_treated_as_absent(self) -> None:
+        sections = dict.fromkeys(("git", "system", "compiler", "cxx_compiler", "cmake", "pinning"))
+        run = write_run(self.tmp / "a", make_rows(), info=sections)
+        self.assertEqual(self.run_main(str(run), "--markdown", str(self.tmp / "s.md"))[0], 0)
+        self.assertEqual(br.load_run(run)["info"].keys() & sections.keys(), set())
+
+    def test_markdown_escapes_untrusted_text(self) -> None:
+        info = {
+            "display_name": "evil`|\nrow",
+            "system": {"cpu_model": "a|b\n<img src=x>", "os": "![i](http://x.test) www.x.test"},
+            "git": {"commit": "[a](b)"},
+        }
+        runs = [write_run(self.tmp / name, make_rows(), info=info) for name in ("a", "b")]
+        markdown = br.render_markdown(self.payload(*runs))
+        table = markdown.split("### Integrity")[0].splitlines()
+        self.assertEqual(len(table), 7)  # title, blank, header, separator, two runs, blank
+        self.assertIn(r"a\|b &lt;img src=x&gt;", table[4])
+        self.assertIn(r"!\[i\](http\://x.test) www\.x.test", table[4])
+        self.assertIn(r"\[a\](b)", table[4])
+        self.assertNotIn("evil`", markdown.replace(r"evil\`", ""))
+
+    def test_payload_describes_skipped_cells_and_library_baselines(self) -> None:
+        def row(algorithm: str, dataset: str, size: int, rep: int, status: str) -> dict:
+            cell = {"algorithm": algorithm, "dataset_type": dataset, "size": size, "rep": rep}
+            return {**make_rows()[0], **cell, "status": status}
+
+        rows = make_rows()
+        rows += [row("insertion", "zipf", 9000, rep, "SKIPPED") for rep in (1, 2, 3)]
+        rows += [row("quick", "random", 100, 7, "SKIPPED")]  # the cell also has OK rows
+        rows += [row(name, "random", 100, 1, "OK") for name in ("std_sort", "qsort")]
+        payload = self.payload(write_run(self.tmp / "a", rows, "a"))
+        run = payload["runs"][0]
+        self.assertEqual(run["skipped_cells"], {"insertion|zipf|9000": 3})
+        self.assertEqual(run["library_baselines"], ["qsort", "std_sort"])
+        self.assertEqual(run["measured_rows"], 14)
+        self.assertEqual(payload["algorithms"], ["bubble", "insertion", "quick", "qsort", "std_sort"])
+        self.assertEqual(payload["datasets"], ["random", "zipf"])
+        self.assertEqual(payload["sizes"], [100, 9000])
+
+    @staticmethod
+    def with_status(rows: list[dict], algorithm: str, statuses: dict[int, str]) -> list[dict]:
+        """Copy of rows where the given repetitions of an algorithm have another status."""
+        return [
+            {**row, "status": statuses.get(row["rep"], "OK")} if row["algorithm"] == algorithm else row for row in rows
+        ]
+
+    def test_payload_separates_invalid_from_skipped_cells(self) -> None:
+        # After an INVALID repetition the benchmark marks the rest of the cell SKIPPED.
+        rows = self.with_status(make_rows(), "bubble", {**dict.fromkeys(range(2, 7), "SKIPPED"), 1: "INVALID"})
+        rows += [{**row, "algorithm": "heap", "dataset_type": "zipf", "size": 7} for row in rows if row["rep"] == 1][:1]
+        rows[-1]["status"] = "INVALID"
+        rows = self.with_status(rows, "quick", {6: "INVALID"})
+        payload = self.payload(write_run(self.tmp / "a", rows, "a"))
+        run = payload["runs"][0]
+        self.assertEqual(run["skipped_cells"], {})
+        self.assertEqual(run["invalid_cells"], {"bubble|random|100": 1, "heap|zipf|7": 1, "quick|random|100": 1})
+        self.assertEqual(payload["algorithms"], ["bubble", "quick", "heap"])
+        self.assertEqual((payload["datasets"], payload["sizes"]), (["random", "zipf"], [7, 100]))
+
+    def test_gate_names_the_run_and_cells_with_invalid_rows(self) -> None:
+        broken = self.with_status(make_rows(), "quick", {3: "INVALID", 4: "SKIPPED", 5: "SKIPPED", 6: "SKIPPED"})
+        code, errors, check, _ = self.gate(make_rows(), broken)
+        self.assertEqual(code, 3)
+        invalid = [line for line in errors.splitlines() if line.startswith("INVALID")]
+        self.assertEqual(invalid, ["INVALID: b: 1 repetition(s) failed validation: quick|random|100"])
+        note = "quick|random|100: repetitions 3, 4, 5, 6 in only one run (INVALID in b)"
+        self.assertEqual(check["examples"], [note])
+
+        code, errors = self.run_main(str(self.tmp / "b"), "--fail-on-mismatch")
+        self.assertEqual((code, errors.splitlines()), (3, invalid))
+
+    def test_gate_rejects_a_run_without_measured_rows(self) -> None:
+        skipped = [{**row, "status": "SKIPPED"} for row in make_rows()]
+        for name, rows in (("empty", []), ("skipped", skipped)):
+            with self.subTest(rows=name):
+                run = write_run(self.tmp / name, rows, name)
+                code, errors = self.run_main(str(run), "--fail-on-mismatch")
+                self.assertEqual((code, errors), (3, f"EMPTY: {name}: no measured repetitions\n"))
 
 
 if __name__ == "__main__":

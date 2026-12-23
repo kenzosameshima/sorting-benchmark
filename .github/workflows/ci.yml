@@ -15,6 +15,9 @@ on:
 permissions:
   contents: read
 
+# Actions are pinned by commit, because a tag can be moved to other code.
+# Dependabot (.github/dependabot.yml) updates the commit and the version comment.
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -26,9 +29,9 @@ jobs:
     name: format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -47,7 +50,7 @@ jobs:
     name: lint
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install cppcheck
         run: sudo apt-get update && sudo apt-get install -y cppcheck
@@ -64,9 +67,9 @@ jobs:
     name: python-lint
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
@@ -79,6 +82,22 @@ jobs:
       - name: Check formatting
         run: ruff format --check scripts tests
 
+  # README promises Python 3.8+, so run the script tests on 3.8 itself. Pinned to
+  # ubuntu-24.04: setup-python has no 3.8 build for newer Ubuntu releases.
+  python-oldest:
+    name: python-3.8
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.8"
+
+      # test_cli.py skips itself here: it needs the compiled benchmark.
+      - name: Test the Python scripts
+        run: python -m unittest discover -s tests -p "test_*.py"
+
   # Build with strict warnings as errors and run unit + golden-counter tests on
   # every supported OS/compiler/option combination.
   build-test:
@@ -88,23 +107,23 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "" }
-          - { name: linux-clang, os: ubuntu-latest, cc: clang, shell: bash, cmake_args: "" }
-          - { name: linux-gcc-strict, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "-DSB_STRICT=ON" }
-          - { name: linux-clang-strict, os: ubuntu-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
-          - { name: linux-gcc-asan-ubsan, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "-DSB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
-          - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}", cmake_args: "" }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "" }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "" }
+          - { name: linux-gcc-strict, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: linux-clang-strict, os: ubuntu-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: linux-gcc-asan-ubsan, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "-DSB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
+          - { name: windows-gcc, os: windows-latest, cc: gcc, cxx: g++, shell: "msys2 {0}", cmake_args: "" }
           # Strict is a superset of the default warnings, so one macOS job covers both.
-          - { name: macos-clang-strict, os: macos-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: macos-clang-strict, os: macos-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
     defaults:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up MSYS2 (UCRT64 gcc, CMake, Ninja, Python)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
           update: false
@@ -123,7 +142,7 @@ jobs:
         run: brew install ninja
 
       - name: Configure
-        run: cmake -S . -B build/ci -G Ninja -DCMAKE_C_COMPILER=${{ matrix.cc }} ${{ matrix.cmake_args }}
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build/ci
@@ -144,18 +163,18 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, shell: bash }
-          - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}" }
-          - { name: macos-clang, os: macos-latest, cc: clang, shell: bash }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash }
+          - { name: windows-gcc, os: windows-latest, cc: gcc, cxx: g++, shell: "msys2 {0}" }
+          - { name: macos-clang, os: macos-latest, cc: clang, cxx: clang++, shell: bash }
     defaults:
       run:
         shell: ${{ matrix.shell }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up MSYS2 (UCRT64 gcc, CMake, Ninja, Python)
         if: runner.os == 'Windows'
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
         with:
           msystem: UCRT64
           update: false
@@ -174,7 +193,7 @@ jobs:
         run: brew install ninja
 
       # macOS runners have python3 but not always a "python" command.
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         if: runner.os == 'macOS'
         with:
           python-version: "3.12"
@@ -185,29 +204,30 @@ jobs:
           --profile ${{ github.event.inputs.profile || 'smoke' }}
           --label ${{ matrix.name }}
           --cc ${{ matrix.cc }}
+          --cxx ${{ matrix.cxx }}
           --pin none
 
       - name: Upload run
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: run-${{ matrix.name }}
           path: runs/${{ matrix.name }}
           if-no-files-found: error
 
-  # Cross-platform report. Fails if operation counters differ between OSes or
-  # any repetition was INVALID.
+  # Cross-platform report. Fails if operation counters differ between OSes, the
+  # runs do not cover the same cells or any repetition was INVALID.
   compare:
     name: compare-platforms
     needs: benchmark
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: run-*
           path: runs
@@ -229,7 +249,7 @@ jobs:
 
       - name: Upload report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report
           path: report
@@ -238,5 +258,5 @@ jobs:
       - name: Fail on counter mismatch
         if: steps.report.outcome == 'failure'
         run: |
-          echo "Operation counters differ across platforms or a repetition was INVALID." >&2
+          echo "Operation counters differ across platforms, a run is incomplete or a repetition was INVALID." >&2
           exit 1

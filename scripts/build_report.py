@@ -20,10 +20,11 @@ import csv
 import json
 import math
 import random
+import re
 import statistics
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 TEMPLATE = SCRIPT_DIR / "report_template.html"
@@ -58,10 +59,54 @@ DATASET_ORDER = [
     "zipf",
     "wide_range",
 ]
+REQUIRED_COLUMNS = (
+    "algorithm",
+    "size",
+    "rep",
+    "seed",
+    "dataset_type",
+    "compiler",
+    "flags",
+    "status",
+    "time",
+    "comparisons",
+    "swaps",
+    "movements",
+)
+# run_info.json: sections that must be objects, and the type of every field the report shows.
+# A null field counts as unknown.
+INFO_SECTIONS = ("system", "compiler", "cxx_compiler", "cmake", "git", "pinning")
+INFO_FIELDS: dict[str, tuple[Any, tuple[str, ...]]] = {
+    "a string": (
+        str,
+        (
+            "label",
+            "display_name",
+            "priority",
+            "started_at",
+            "system.cpu_model",
+            "system.os",
+            "compiler.banner",
+            "compiler.target",
+            "cmake.build_type",
+            "cmake.generator",
+            "pinning.reason",
+            "git.commit",
+        ),
+    ),
+    "a number": (
+        (int, float),
+        ("duration_seconds", "exit_code", "system.logical_cpus", "system.memory_bytes", "pinning.cpu"),
+    ),
+    "true or false": (bool, ("system.is_wsl", "git.dirty")),
+}
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
 FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
 MIN_REPS_WARN = 10
+# The benchmark writes times with nine decimals. Values outside this range are corrupt and could overflow a ratio.
+MIN_SECONDS, MAX_SECONDS = 1e-9, 1e9
+MAX_EXAMPLES = 5  # differences spelled out per counter check
 
 
 # ---------------------------------------------------------------------------
@@ -157,45 +202,114 @@ def find_run_files(path: Path) -> tuple[Path, Path | None]:
     return results, info
 
 
-def num(text: str) -> float | None:
+def load_info(path: Path) -> dict[str, Any]:
+    """Read run_info.json. Sections that are null are dropped, so callers see them as absent."""
+
+    def finite(text: str) -> float:
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError(f"{text} is not a finite number")
+        return value
+
     try:
-        return float(text)
+        info = json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=finite, parse_float=finite)
+    except (OSError, ValueError, RecursionError) as exc:
+        raise SystemExit(f"error: {path}: not valid JSON: {exc}") from None
+    if not isinstance(info, dict):
+        raise SystemExit(f"error: {path}: expected a JSON object")
+    for section in INFO_SECTIONS:
+        if info.get(section, {}) is None:
+            del info[section]
+        elif not isinstance(info.get(section, {}), dict):
+            raise SystemExit(f"error: {path}: {section} must be an object")
+    for expected, (types, fields) in INFO_FIELDS.items():
+        for field in fields:
+            section, _, name = field.rpartition(".")
+            value = (info.get(section, {}) if section else info).get(name)
+            # bool is a subclass of int, but true is not a number here.
+            if value is not None and (not isinstance(value, types) or (isinstance(value, bool) and types is not bool)):
+                raise SystemExit(f"error: {path}: {field} must be {expected}")
+    arguments = info.get("benchmark_args")
+    if arguments is not None and not (isinstance(arguments, list) and all(isinstance(a, str) for a in arguments)):
+        raise SystemExit(f"error: {path}: benchmark_args must be a list of strings")
+    power = info.get("system", {}).get("power")
+    if power is not None and not (isinstance(power, dict) and all(isinstance(v, str) for v in power.values())):
+        raise SystemExit(f"error: {path}: system.power must be an object of strings")
+    return info
+
+
+def parse_field(record: dict[str, Any], column: str, parse: Callable[[str], Any], limit: float) -> Any:
+    """Convert a CSV field to a number in [0, limit); raises ValueError naming the column."""
+    try:
+        value = parse(record[column])
     except ValueError:
-        return None
+        value = -1
+    if not 0 <= value < limit:  # also false for NaN
+        raise ValueError(f"invalid {column} {record[column]!r}")
+    return value
+
+
+def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Yield (line number, record) with checked, converted fields; any defect ends in a one-line error."""
+    line = 1
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as handle:  # spreadsheets add a byte order mark
+            reader = csv.DictReader(handle)
+            missing = [column for column in REQUIRED_COLUMNS if column not in (reader.fieldnames or ())]
+            if missing:
+                raise ValueError(f"missing column(s): {', '.join(missing)}")
+            for record in reader:
+                line = reader.line_num
+                if any(record[column] is None for column in REQUIRED_COLUMNS):
+                    raise ValueError("incomplete row")
+                for column in ("algorithm", "dataset_type"):
+                    if not record[column] or "|" in record[column]:  # "|" separates the parts of a cell id
+                        raise ValueError(f"invalid {column} {record[column]!r}")
+                if record["status"] not in ("OK", "SKIPPED", "INVALID"):
+                    raise ValueError(f"invalid status {record['status']!r}")
+                for column in ("size", "rep"):
+                    record[column] = parse_field(record, column, int, 2**31)
+                if record["status"] == "OK":
+                    record["time"] = parse_field(record, "time", float, MAX_SECONDS)
+                    if 0 < record["time"] < MIN_SECONDS:
+                        raise ValueError(f"invalid time {record['time']!r}")
+                    for column in ("comparisons", "swaps", "movements"):
+                        record[column] = parse_field(record, column, int, 2**64)
+                yield line, record
+    except (OSError, ValueError, csv.Error) as exc:
+        raise SystemExit(f"error: {path}:{line}: {exc}") from None
 
 
 def load_run(path: Path) -> dict[str, Any]:
     results_path, info_path = find_run_files(path)
-    info = json.loads(info_path.read_text(encoding="utf-8")) if info_path else {}
+    info = load_info(info_path) if info_path else {}
 
     rows: dict[tuple[str, str, int], dict[int, dict[str, Any]]] = {}
     skipped: dict[tuple[str, str, int], int] = {}
     invalid: dict[tuple[str, str, int], int] = {}
     meta = {"seed": None, "compiler": None, "flags": None}
     library_baselines: set[str] = set()
-    with results_path.open(newline="", encoding="utf-8") as handle:
-        for record in csv.DictReader(handle):
-            key = (record["algorithm"], record["dataset_type"], int(record["size"]))
-            meta["seed"] = meta["seed"] or record["seed"]
-            meta["compiler"] = meta["compiler"] or record["compiler"]
-            meta["flags"] = meta["flags"] or record["flags"]
-            flag = record.get("library_baseline")
-            if flag == "1" or (flag is None and record["algorithm"] in LEGACY_LIBRARY_BASELINES):
-                library_baselines.add(record["algorithm"])
-            status = record["status"]
-            if status == "OK":
-                rows.setdefault(key, {})[int(record["rep"])] = {
-                    "time": float(record["time"]),
-                    "comparisons": int(record["comparisons"]),
-                    "swaps": int(record["swaps"]),
-                    "movements": int(record["movements"]),
-                }
-            elif status == "INVALID":
-                invalid[key] = invalid.get(key, 0) + 1
-            else:
-                skipped[key] = skipped.get(key, 0) + 1
+    seen: set[tuple[str, str, int, int]] = set()
+    for line, record in read_rows(results_path):
+        key = (record["algorithm"], record["dataset_type"], record["size"])
+        if (*key, record["rep"]) in seen:
+            raise SystemExit(f"error: {results_path}:{line}: duplicate row for {cell_id(*key)} rep {record['rep']}")
+        seen.add((*key, record["rep"]))
+        meta = {name: value or record[name] for name, value in meta.items()}
+        flag = record.get("library_baseline")
+        if flag == "1" or (flag is None and record["algorithm"] in LEGACY_LIBRARY_BASELINES):
+            library_baselines.add(record["algorithm"])
+        if record["status"] == "OK":
+            rows.setdefault(key, {})[record["rep"]] = {
+                name: record[name] for name in ("time", "comparisons", "swaps", "movements")
+            }
+        elif record["status"] == "INVALID":
+            invalid[key] = invalid.get(key, 0) + 1
+        else:
+            skipped[key] = skipped.get(key, 0) + 1
 
     label = info.get("label") or (path.parent.name if path.is_file() and path.parent.name != "results" else path.name)
+    label = label or str(path)  # a relative path may have no directory name
     name = info.get("display_name") or label
     return {
         "path": str(path),
@@ -292,7 +406,7 @@ def compare_runs(
             compared += len(shared)
             bad = [r for r in shared if a["_counters"][r] != b["_counters"][r]]
             mismatches += len(bad)
-            if bad and len(examples) < 5:
+            if bad and len(examples) < MAX_EXAMPLES:
                 examples.append(f"{key} rep {bad[0]}: {a['_counters'][bad[0]]} vs {b['_counters'][bad[0]]}")
         ratios[key] = {
             "ratio": ratio,
@@ -302,6 +416,29 @@ def compare_runs(
             "counters_equal": equal,
         }
     return {"cells": ratios, "counter_rows_compared": compared, "counter_mismatches": mismatches, "examples": examples}
+
+
+def compare_coverage(a: dict[str, Any], b: dict[str, Any], library_baselines: set[str]) -> tuple[list[str], list[str]]:
+    """Return (ids of cells in only one run, one note per shared cell whose repetitions differ).
+
+    A cell measured in one run and skipped in the other is in only one run; a cell skipped in both is not
+    missing. Library baselines are left out, as in the counter check.
+    """
+    missing, notes = [], []
+    known_a, known_b = (set(run["rows"]) | set(run["skipped"]) | set(run["invalid"]) for run in (a, b))
+    for key in sorted(known_a | known_b):
+        if key[0] in library_baselines:
+            continue
+        reps_a, reps_b = set(a["rows"].get(key, ())), set(b["rows"].get(key, ()))
+        if key not in known_a or key not in known_b or bool(reps_a) != bool(reps_b):
+            missing.append(cell_id(*key))
+        elif reps_a != reps_b:
+            reps = ", ".join(str(rep) for rep in sorted(reps_a ^ reps_b))
+            invalid = " and ".join(run["name"] for run in (a, b) if key in run["invalid"])
+            notes.append(
+                f"{cell_id(*key)}: repetitions {reps} in only one run" + (f" (INVALID in {invalid})" if invalid else "")
+            )
+    return missing, notes
 
 
 def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[str]:
@@ -316,6 +453,8 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
         notes.append("WSL2 guest: runs inside a VM; clocks and CPU frequency are controlled by the Windows host.")
     if info.get("exit_code") not in (None, 0):
         notes.append(f"Benchmark exited with code {info['exit_code']}.")
+    if not cells:
+        notes.append("No measured repetitions.")
     low = sorted({c["n"] for c in cells.values() if c["n"] < MIN_REPS_WARN})
     if low:
         notes.append(f"Some cells have fewer than {MIN_REPS_WARN} repetitions (min {low[0]}): CIs are wide.")
@@ -346,13 +485,15 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
     unique_names(runs)
     aggregated = [aggregate_run(run, baseline, rng) for run in runs]
 
-    algorithms = sorted(
-        {c["algorithm"] for cells in aggregated for c in cells.values()}, key=lambda a: sort_key(a, ALGORITHM_ORDER)
-    )
-    datasets = sorted(
-        {c["dataset"] for cells in aggregated for c in cells.values()}, key=lambda d: sort_key(d, DATASET_ORDER)
-    )
-    sizes = sorted({c["size"] for cells in aggregated for c in cells.values()})
+    # After an INVALID repetition the benchmark marks the rest of the cell SKIPPED: that is not a skipped cell.
+    skipped_cells = [
+        {key: n for key, n in run["skipped"].items() if key not in run["rows"] and key not in run["invalid"]}
+        for run in runs
+    ]
+    listed = {key for run in runs for key in (*run["rows"], *run["invalid"])}.union(*skipped_cells)
+    algorithms = sorted({key[0] for key in listed}, key=lambda a: sort_key(a, ALGORITHM_ORDER))
+    datasets = sorted({key[1] for key in listed}, key=lambda d: sort_key(d, DATASET_ORDER))
+    sizes = sorted({key[2] for key in listed})
 
     cross: dict[str, Any] = {}
     counter_checks = []
@@ -360,18 +501,26 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         for j in range(len(runs)):
             if i == j:
                 continue
-            result = compare_runs(
-                aggregated[i], aggregated[j], rng, runs[i]["library_baselines"] | runs[j]["library_baselines"]
-            )
+            library_baselines = runs[i]["library_baselines"] | runs[j]["library_baselines"]
+            result = compare_runs(aggregated[i], aggregated[j], rng, library_baselines)
             cross[f"{i}>{j}"] = result["cells"]
             if i < j:
+                missing, rep_notes = compare_coverage(runs[i], runs[j], library_baselines)
+                if result["counter_mismatches"]:
+                    status = "MISMATCH"
+                elif missing or rep_notes or not result["counter_rows_compared"]:
+                    status = "INCOMPLETE"
+                else:
+                    status = "OK"
                 counter_checks.append(
                     {
                         "a": i,
                         "b": j,
+                        "status": status,
                         "compared": result["counter_rows_compared"],
                         "mismatches": result["counter_mismatches"],
-                        "examples": result["examples"],
+                        "missing": missing,
+                        "examples": result["examples"] + rep_notes[:MAX_EXAMPLES],
                     }
                 )
 
@@ -414,6 +563,10 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
                 "warnings": run_warnings(run, aggregated[i]),
                 "cells": {k: public_cell(v) for k, v in aggregated[i].items()},
                 "invalid_rows": sum(run["invalid"].values()),
+                "measured_rows": sum(len(reps) for reps in run["rows"].values()),
+                "skipped_cells": {cell_id(*key): n for key, n in skipped_cells[i].items()},
+                "invalid_cells": {cell_id(*key): n for key, n in run["invalid"].items()},
+                "library_baselines": sorted(run["library_baselines"]),
             }
             for i, run in enumerate(runs)
         ],
@@ -427,17 +580,43 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
 def render_html(payload: dict[str, Any]) -> str:
     template = TEMPLATE.read_text(encoding="utf-8")
     data = json.dumps(payload, separators=(",", ":"), allow_nan=False, default=str)
-    data = data.replace("</", "<\\/").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
-    return template.replace("__REPORT_TITLE__", _escape(payload["title"])).replace("/*__REPORT_DATA__*/null", data)
+    # "<" only occurs inside strings. Escaping all of them keeps "</script>" and "<!--<script>" out of the page.
+    data = data.replace("<", "\\u003c")
+    values = {"__REPORT_TITLE__": _escape(payload["title"]), "/*__REPORT_DATA__*/null": data}
+    # One pass, so that a placeholder inside a value is not replaced in turn.
+    return re.sub("|".join(map(re.escape, values)), lambda match: values[match.group()], template)
 
 
 def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def md(value: Any) -> str:
+    """Escape untrusted text for Markdown, table cells included: no markup, links, images or line breaks."""
+    text = re.sub(r"([\\\\`*_~|\[\]])", r"\\\1", _escape(" ".join(str(value).split())))
+    return text.replace("://", r"\://").replace("www.", r"www\.")  # GitHub also links bare URLs
+
+
+def md_code(value: Any) -> str:
+    """Untrusted text as a Markdown code span, where only a backtick could end it."""
+    return "`" + " ".join(str(value).split()).replace("`", "'") + "`"
+
+
+def check_details(check: dict[str, Any]) -> list[str]:
+    """Explain a counter check that is not OK, one line per difference."""
+    details = list(check["examples"])
+    if check["missing"]:
+        shown = ", ".join(check["missing"][:20])
+        more = len(check["missing"]) - 20
+        details.append(
+            f"{len(check['missing'])} cell(s) in only one run: {shown}" + (f" and {more} more" if more > 0 else "")
+        )
+    return details
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines = [
-        f"## {payload['title']}",
+        f"## {md(payload['title'])}",
         "",
         "| Run | CPU | OS | Compiler | Pinned CPU | Commit |",
         "|---|---|---|---|---|---|",
@@ -448,26 +627,30 @@ def render_markdown(payload: dict[str, Any]) -> str:
         commit = (info.get("git", {}).get("commit") or "")[:8] + (
             " (dirty)" if info.get("git", {}).get("dirty") else ""
         )
-        lines.append(
-            f"| {run['name']} | {system.get('cpu_model', '?')} | {system.get('os', '?')} | "
-            f"{compiler.get('banner') or run['csv'].get('compiler') or '?'} | {info.get('pinning', {}).get('cpu', '-')} | {commit or '-'} |"
+        fields = (
+            run["name"],
+            system.get("cpu_model", "?"),
+            system.get("os", "?"),
+            compiler.get("banner") or run["csv"].get("compiler") or "?",
+            info.get("pinning", {}).get("cpu", "-"),
+            commit or "-",
         )
+        lines.append("| " + " | ".join(md(field) for field in fields) + " |")
     lines += ["", "### Integrity", ""]
     if not payload["counter_checks"]:
         lines.append("- Single run: no cross-platform counter check.")
     for check in payload["counter_checks"]:
         a, b = payload["runs"][check["a"]]["name"], payload["runs"][check["b"]]["name"]
-        status = "OK" if check["mismatches"] == 0 and check["compared"] > 0 else "MISMATCH"
         lines.append(
-            f"- **{status}** counters `{a}` vs `{b}`: {check['compared']} repetitions compared, {check['mismatches']} mismatches"
+            f"- **{check['status']}** counters {md_code(a)} vs {md_code(b)}: {check['compared']} repetitions compared, {check['mismatches']} mismatches"
         )
-        lines += [f"  - {example}" for example in check["examples"]]
+        lines += [f"  - {md(detail)}" for detail in check_details(check)]
     for run in payload["runs"]:
         if run["invalid_rows"]:
-            lines.append(f"- **INVALID** rows in `{run['name']}`: {run['invalid_rows']}")
-    lines += [f"- Warning: {w}" for w in payload["warnings"]]
+            lines.append(f"- **INVALID** rows in {md_code(run['name'])}: {run['invalid_rows']}")
+    lines += [f"- Warning: {md(w)}" for w in payload["warnings"]]
     for run in payload["runs"]:
-        lines += [f"- `{run['name']}`: {w}" for w in run["warnings"]]
+        lines += [f"- {md_code(run['name'])}: {md(w)}" for w in run["warnings"]]
 
     for key, cells in payload["cross"].items():
         i, j = (int(x) for x in key.split(">"))
@@ -475,7 +658,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             continue
         lines += [
             "",
-            f"### Median time ratio: {payload['runs'][j]['name']} / {payload['runs'][0]['name']}",
+            f"### Median time ratio: {md(payload['runs'][j]['name'])} / {md(payload['runs'][0]['name'])}",
             "",
             "| Algorithm | Median ratio over cells (size >= 1000) | Cells | Significant |",
             "|---|---|---|---|",
@@ -489,11 +672,20 @@ def render_markdown(payload: dict[str, Any]) -> str:
             if picked:
                 significant = sum(1 for v in picked if v["significant"])
                 lines.append(
-                    f"| {algorithm} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {significant} |"
+                    f"| {md(algorithm)} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {significant} |"
                 )
         lines.append("")
     lines += ["_Times include the cost of the operation counters (instrumentation) inside the timed region._", ""]
     return "\n".join(lines)
+
+
+def write_output(path: Path, text: str) -> None:
+    """Write UTF-8 text with LF line endings on every OS."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Not Path.write_text: its newline parameter needs Python 3.10.
+    # JSON can hold lone surrogates, which UTF-8 cannot: write "?" for them.
+    with path.open("w", encoding="utf-8", errors="replace", newline="\n") as handle:
+        handle.write(text)
 
 
 def main() -> int:
@@ -508,29 +700,40 @@ def main() -> int:
     parser.add_argument(
         "--fail-on-mismatch",
         action="store_true",
-        help="exit with status 3 if counters differ across runs or any repetition was INVALID",
+        help="exit with status 3 if counters differ across runs, if the runs do not cover the same cells and "
+        "repetitions, if a run has no measured repetition, or if any repetition was INVALID",
     )
     args = parser.parse_args()
 
     runs = [load_run(path) for path in args.inputs]
     payload = build_payload(runs, args.baseline, args.title)
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render_html(payload), encoding="utf-8", newline="\n")
+    write_output(args.output, render_html(payload))
     print(f"report written: {args.output} ({args.output.stat().st_size // 1024} KiB, {len(runs)} run(s))")
     if args.markdown:
-        args.markdown.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown.write_text(render_markdown(payload), encoding="utf-8", newline="\n")
+        write_output(args.markdown, render_markdown(payload))
         print(f"markdown written: {args.markdown}")
 
-    problems = any(c["mismatches"] for c in payload["counter_checks"]) or any(
-        r["invalid_rows"] for r in payload["runs"]
-    )
-    for check in payload["counter_checks"]:
-        if check["mismatches"]:
-            print(f"COUNTER MISMATCH: {check['mismatches']} of {check['compared']} repetitions differ", file=sys.stderr)
-            for example in check["examples"]:
-                print(f"  {example}", file=sys.stderr)
+    failed_checks = [c for c in payload["counter_checks"] if c["status"] != "OK"]
+    invalid_runs = [run for run in payload["runs"] if run["invalid_rows"]]
+    empty_runs = [run for run in payload["runs"] if not run["measured_rows"]]
+    problems = failed_checks or invalid_runs or empty_runs
+    for run in invalid_runs:
+        cells = ", ".join(run["invalid_cells"])
+        print(
+            f"INVALID: {run['name']}: {run['invalid_rows']} repetition(s) failed validation: {cells}", file=sys.stderr
+        )
+    for run in empty_runs:
+        print(f"EMPTY: {run['name']}: no measured repetitions", file=sys.stderr)
+    for check in failed_checks:
+        a, b = (payload["runs"][check[side]]["name"] for side in ("a", "b"))
+        print(
+            f"COUNTER CHECK {check['status']}: {a} vs {b}: {check['mismatches']} of {check['compared']} "
+            "compared repetitions differ",
+            file=sys.stderr,
+        )
+        for detail in check_details(check):
+            print(f"  {detail}", file=sys.stderr)
     if problems and args.fail_on_mismatch:
         return 3
     return 0

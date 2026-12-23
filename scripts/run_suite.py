@@ -168,31 +168,41 @@ def git_info() -> dict[str, Any]:
     }
 
 
-def cmake_cache_value(build_dir: Path, name: str) -> str | None:
+def cmake_cache_entry(build_dir: Path, name: str) -> tuple[str, str] | None:
+    """(type, value) of a CMake cache variable, or None if it is not there."""
     cache = read_text(str(build_dir / "CMakeCache.txt")) or ""
-    match = re.search(rf"^{re.escape(name)}:[A-Z]+=(.*)$", cache, re.MULTILINE)
-    return match.group(1).strip() if match else None
+    match = re.search(rf"^{re.escape(name)}:([A-Z]+)=(.*)$", cache, re.MULTILINE)
+    return (match.group(1), match.group(2).strip()) if match else None
 
 
-def compiler_info(build_dir: Path) -> dict[str, Any]:
-    cc = cmake_cache_value(build_dir, "CMAKE_C_COMPILER")
+def cmake_cache_value(build_dir: Path, name: str) -> str | None:
+    entry = cmake_cache_entry(build_dir, name)
+    return entry[1] if entry else None
+
+
+def compiler_family(banner: str) -> str | None:
+    """Return "gcc" or "clang" from --version output, or None. The driver may be called cc or c++."""
+    banner = banner.lower()
+    if "clang" in banner:
+        return "clang"
+    return "gcc" if re.search(r"free software foundation|^\S*(gcc|g\+\+)", banner) else None
+
+
+def compiler_info(build_dir: Path, language: str = "C") -> dict[str, Any]:
+    """Describe the compiler CMake uses for a language ("C" or "CXX")."""
+    cc = cmake_cache_value(build_dir, f"CMAKE_{language}_COMPILER")
     info: dict[str, Any] = {"path": cc}
     if not cc:
         return info
-    banner = run_capture([cc, "--version"])
+    banner = run_capture([cc, "--version"]) or ""
     info["banner"] = banner.splitlines()[0] if banner else None
     info["target"] = run_capture([cc, "-dumpmachine"])
     info["version"] = run_capture([cc, "-dumpfullversion"]) or run_capture([cc, "-dumpversion"])
-    first_line = (info["banner"] or "").lower()
-    if "clang" in first_line:
-        info["id"] = "clang"
-        version_match = re.search(r"version\s+([\d.]+)", first_line)
-        if version_match:  # clang's -dumpversion reports the emulated GCC version
+    info["id"] = compiler_family(banner) or Path(cc).stem
+    if info["id"] == "clang":  # its -dumpversion may report the emulated GCC version
+        version_match = re.search(r"version\s+([\d.]+)", banner)
+        if version_match:
             info["version"] = version_match.group(1)
-    elif "gcc" in first_line or "g++" in first_line:
-        info["id"] = "gcc"
-    else:
-        info["id"] = Path(cc).stem
     return info
 
 
@@ -226,11 +236,27 @@ def windows_cpu_sets() -> list[tuple[int, int, int]] | None:
     return cpus or None
 
 
+def pinnable_cpus() -> list[int]:
+    """Logical CPUs this process can be pinned to; empty where the platform has no CPU affinity (macOS)."""
+    if IS_WINDOWS:
+        return list(range(min(os.cpu_count() or 1, 64)))  # an affinity mask covers one group of 64 CPUs
+    if hasattr(os, "sched_getaffinity") and hasattr(os, "sched_setaffinity"):
+        return sorted(os.sched_getaffinity(0))
+    return []
+
+
 def choose_pin_cpu(mode: str) -> tuple[int | None, str]:
-    """Pick the CPU to pin to. Returns (cpu or None, human reason)."""
+    """Pick the CPU to pin to. Returns (cpu or None, human reason); raises ValueError for an unusable mode."""
     if mode == "none":
         return None, "pinning disabled"
+    allowed = pinnable_cpus()
     if mode != "auto":
+        if not re.fullmatch(r"[0-9]+", mode):
+            raise ValueError(f"--pin must be auto, none or a logical CPU index, not {mode!r}")
+        if not allowed:
+            raise ValueError(f"--pin {mode}: this platform cannot pin a process to a CPU; use --pin none")
+        if int(mode) not in allowed:
+            raise ValueError(f"--pin {mode}: CPU {mode} is not available (available: {', '.join(map(str, allowed))})")
         return int(mode), "chosen explicitly with --pin"
 
     if IS_WINDOWS:
@@ -255,9 +281,10 @@ def choose_pin_cpu(mode: str) -> tuple[int | None, str]:
             return pick, why
         return None, "could not read CPU topology; pinning skipped (use --pin N)"
 
-    allowed = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else []
+    if not allowed:
+        return None, "this platform cannot pin a process to a CPU"
     perf = read_text("/sys/devices/cpu_core/cpus")  # native Linux on Intel hybrid CPUs
-    if perf and allowed:
+    if perf:
         wanted: set[int] = set()
         for part in perf.strip().split(","):
             low, _, high = part.partition("-")
@@ -313,9 +340,65 @@ def pick_generator() -> str | None:
     return None
 
 
-def build(args: argparse.Namespace, build_dir: Path) -> None:
+def matching_cxx(cc: str) -> str | None:
+    """C++ driver of the same toolchain as a GCC or Clang C driver, or None for any other name.
+
+    Keeps the directory, target prefix, version suffix and extension: /usr/bin/gcc-14 -> /usr/bin/g++-14.
+    """
+    match = re.fullmatch(r"(|.*[-/\\])(gcc|clang)(-?\d[\d.]*)?(\.exe)?", cc, re.IGNORECASE)
+    if not match:
+        return None
+    prefix, driver, version, extension = match.groups(default="")
+    return prefix + {"gcc": "g++", "clang": "clang++"}[driver.lower()] + version + extension
+
+
+def discard_stale_cache(build_dir: Path, compilers: dict[str, str]) -> None:
+    """Start the build directory afresh if it was configured with other compilers than these.
+
+    When a compiler changes, CMake deletes its cache but restores only the variables that changed.
+    Switching just the C++ compiler would silently reset the C compiler to CMake's default.
+    """
+
+    def location(compiler: str) -> str:
+        directory, name = os.path.split(shutil.which(compiler) or compiler)
+        return os.path.normcase(os.path.join(os.path.realpath(directory), name))
+
+    change = None
+    for variable in ("CMAKE_C_COMPILER", "CMAKE_CXX_COMPILER"):
+        kind, cached = cmake_cache_entry(build_dir, variable) or ("", "")
+        compiler = compilers.get(variable)
+        if cached and compiler and location(cached) != location(compiler):
+            change = f"{variable} changes from {cached} to {compiler}"
+        elif cached and not compiler and kind != "FILEPATH":
+            # CMake stores what it found itself as FILEPATH, so an earlier run chose this one with -D.
+            change = f"{variable} changes from {cached} to CMake's own choice"
+    if change:
+        log(f"{change}: configuring {build_dir} from scratch")
+        (build_dir / "CMakeCache.txt").unlink()
+        shutil.rmtree(build_dir / "CMakeFiles", ignore_errors=True)
+
+
+def choose_compilers(args: argparse.Namespace) -> dict[str, str]:
+    """CMake variables that select the compilers; raises ValueError for a compiler with arguments."""
     cc = args.cc or os.environ.get("CC") or ("gcc" if shutil.which("gcc") else "clang")
-    configure = ["cmake", "-S", str(PROJECT_ROOT), "-B", str(build_dir), f"-DCMAKE_C_COMPILER={cc}"]
+    cxx = args.cxx or os.environ.get("CXX") or matching_cxx(cc)
+    compilers = {"CMAKE_C_COMPILER": cc}
+    if cxx:  # otherwise CMake looks for a C++ compiler itself
+        compilers["CMAKE_CXX_COMPILER"] = cxx
+    for variable, compiler in compilers.items():
+        # CMake splits "ccache gcc" only when it reads CC or CXX itself, not in a -D value.
+        if re.search(r"[\s;]", compiler) and not shutil.which(compiler):
+            raise ValueError(
+                f"{compiler!r} is not a program. Compiler arguments are not supported; to use ccache, name only "
+                f"the compiler and set the environment variable {variable}_LAUNCHER=ccache"
+            )
+    return compilers
+
+
+def build(args: argparse.Namespace, build_dir: Path, compilers: dict[str, str]) -> None:
+    discard_stale_cache(build_dir, compilers)
+    configure = ["cmake", "-S", str(PROJECT_ROOT), "-B", str(build_dir)]
+    configure += [f"-D{variable}={compiler}" for variable, compiler in compilers.items()]
     if not (build_dir / "CMakeCache.txt").exists():
         generator = args.generator or pick_generator()
         if generator:
@@ -342,10 +425,12 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--sizes", help="comma-separated sizes (overrides profile)")
     p.add_argument("--dataset", help="dataset type, as in benchmark --dataset")
     p.add_argument("--skip-quadratic-after", type=int, dest="skip_quadratic_after")
-    p.add_argument("--label", help="run directory name under --out (default: auto)")
+    p.add_argument("--label", help="run directory name under --out (default: OS, compiler and time)")
+    p.add_argument("--force", action="store_true", help="write into the run directory even if it already holds a run")
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "runs")
     p.add_argument("--build-dir", type=Path)
     p.add_argument("--cc", help="C compiler (default: $CC, then gcc, then clang)")
+    p.add_argument("--cxx", help="C++ compiler (default: $CXX, then the one matching a gcc or clang C compiler)")
     p.add_argument("--generator", help="CMake generator (default: Ninja, else a Makefiles flavour)")
     p.add_argument("--pin", default="auto", help="auto (default), none, or a logical CPU index")
     p.add_argument("--no-priority", action="store_true", help="do not raise process priority")
@@ -355,8 +440,49 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def holds_data(run_dir: Path) -> bool:
+    """Whether run_dir holds anything worth keeping: a result row, or a file this script does not write.
+
+    A run that failed at once leaves only a log, run_info.json and at most a header in the CSV files.
+    """
+    written = {"run.log", "run_info.json", "report.html", "results", "results/results.csv", "results/summary.csv"}
+    if any(path.relative_to(run_dir).as_posix() not in written for path in run_dir.rglob("*")):
+        return True
+    results = run_dir / "results" / "results.csv"
+    if not results.exists():
+        return False
+    with results.open(encoding="utf-8", errors="replace") as handle:
+        return sum(1 for _ in handle) > 1
+
+
+def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
+    """Whether results may be written to run_dir; explain on stderr when not."""
+    if not run_dir.exists():
+        return True
+    if not run_dir.is_dir():
+        print(f"[run_suite] {run_dir} is not a directory. Choose another --label.", file=sys.stderr)
+        return False
+    if force or not holds_data(run_dir):
+        return True
+    print(
+        f"[run_suite] {run_dir} already holds a run. Choose another --label, or pass --force to overwrite it.",
+        file=sys.stderr,
+    )
+    return False
+
+
 def main() -> int:
     args = parse_args()
+    # Check everything that can be checked before spending time on the build.
+    try:
+        pin_cpu, pin_reason = choose_pin_cpu(args.pin)
+        compilers = {} if args.skip_build else choose_compilers(args)
+    except ValueError as exc:
+        print(f"[run_suite] {exc}", file=sys.stderr)
+        return 2
+    if args.label and not run_dir_is_usable(args.out / args.label, args.force):
+        return 2
+
     profile = dict(PROFILES[args.profile])
     for key in ("repetitions", "sizes", "dataset", "skip_quadratic_after"):
         value = getattr(args, key)
@@ -364,9 +490,11 @@ def main() -> int:
             profile[key] = value
 
     build_dir = args.build_dir or PROJECT_ROOT / "build" / f"suite-{os_tag()}-{Path(args.cc or 'cc').stem}"
+    # Absolute, because the benchmark runs with the run directory as its working directory.
+    build_dir = Path(os.path.abspath(build_dir))
     try:
         if not args.skip_build:
-            build(args, build_dir)
+            build(args, build_dir, compilers)
         if not args.skip_tests:
             run_tests(build_dir)
     except (subprocess.CalledProcessError, FileNotFoundError) as exc:
@@ -379,12 +507,21 @@ def main() -> int:
         print(f"[run_suite] benchmark binary not found: {binary}", file=sys.stderr)
         return 2
 
-    compiler = compiler_info(build_dir)
+    compiler, cxx_compiler = compiler_info(build_dir), compiler_info(build_dir, "CXX")
+    if {compiler.get("id"), cxx_compiler.get("id")} == {"gcc", "clang"}:
+        print(
+            f"[run_suite] warning: C is compiled with {compiler['id']} ({compiler['path']}) but C++ with "
+            f"{cxx_compiler['id']} ({cxx_compiler['path']}): std_sort and std_stable_sort are not comparable "
+            "with the C algorithms. Use --cxx to choose the C++ compiler.",
+            file=sys.stderr,
+        )
     started = dt.datetime.now().astimezone()
     label = args.label or "-".join(
-        [os_tag(), f"{compiler.get('id') or 'cc'}{compiler.get('version') or ''}", started.strftime("%Y%m%d-%H%M")]
+        [os_tag(), f"{compiler.get('id') or 'cc'}{compiler.get('version') or ''}", started.strftime("%Y%m%d-%H%M%S")]
     )
     run_dir = args.out / label
+    if not run_dir_is_usable(run_dir, args.force):
+        return 2
     run_dir.mkdir(parents=True, exist_ok=True)
 
     bench_args = [
@@ -400,7 +537,6 @@ def main() -> int:
         str(profile["skip_quadratic_after"]),
     ]
 
-    pin_cpu, pin_reason = choose_pin_cpu(args.pin)
     info: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "label": label,
@@ -415,6 +551,7 @@ def main() -> int:
             "sanitize": cmake_cache_value(build_dir, "SB_SANITIZE"),
         },
         "compiler": compiler,
+        "cxx_compiler": cxx_compiler,
         "system": {
             "os_tag": os_tag(),
             "os": os_description(),
@@ -478,7 +615,9 @@ def main() -> int:
     info["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     info["duration_seconds"] = round(time.perf_counter() - start, 3)
     info["exit_code"] = exit_code
-    (run_dir / "run_info.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n")
+    # Not Path.write_text: its newline parameter needs Python 3.10.
+    with (run_dir / "run_info.json").open("w", encoding="utf-8", newline="\n") as info_file:
+        info_file.write(json.dumps(info, indent=2) + "\n")
     log(f"wrote {run_dir / 'run_info.json'}")
 
     if exit_code != 0:
@@ -488,7 +627,10 @@ def main() -> int:
     if args.report:
         report = PROJECT_ROOT / "scripts" / "build_report.py"
         out = run_dir / "report.html"
-        subprocess.run([sys.executable, str(report), str(run_dir), "--output", str(out)], check=True)
+        status = subprocess.run([sys.executable, str(report), str(run_dir), "--output", str(out)], check=False)
+        if status.returncode != 0:
+            print(f"[run_suite] report failed with code {status.returncode}; the results are kept", file=sys.stderr)
+            return 1
         log(f"report: {out}")
     return 0
 

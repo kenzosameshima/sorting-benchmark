@@ -34,6 +34,7 @@ reporting.
 - src/output/: CSV writer
 - tests/test_sorting.c: sorting, validation and golden-counter tests (C)
 - tests/test_report.py: tests for the report tooling (Python)
+- tests/test_run_suite.py: tests for `run_suite.py` (Python)
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
 - CMakeLists.txt, CMakePresets.json: build system
@@ -63,15 +64,29 @@ Profiles: `smoke` (CI), `quick` (sizes 100..10000, 15 reps), `academic`
 `--repetitions`, `--dataset`, `--cc clang`, ...). Results go to `runs/<label>/`:
 
 - `results/results.csv`, `results/summary.csv`: the benchmark output
-- `run_info.json`: CPU, OS/kernel, WSL flag, compiler (banner and target), CMake
+- `run_info.json`: CPU, OS/kernel, WSL flag, C and C++ compilers (banner and target), CMake
   configuration, power plan/governor, git commit and dirty flag, command line,
   pinned CPU and priority
 - `run.log`, and `report.html` when `--report` is given
 
+The default label is the OS, the compiler and the start time. With `--label NAME` the
+script refuses to write into a directory that already holds results or other files, unless
+`--force` is given. What a run that failed before measuring left behind can be reused.
+
+`--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
+`--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
+`/usr/bin/clang` gives `/usr/bin/clang++`. For a C compiler with any other name CMake
+chooses. The script warns when one is GCC and the other Clang, because the C++ baselines
+are then not comparable with the C algorithms. Changing a compiler reconfigures the
+build directory from scratch. A compiler with arguments, such as `CC="ccache gcc"`, is
+rejected: set `CMAKE_C_COMPILER_LAUNCHER=ccache` and `CMAKE_CXX_COMPILER_LAUNCHER=ccache`
+in the environment instead (CMake 3.17+).
+
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
-one CPU and raises its priority (`--pin none` / `--no-priority` disable this). On a
-hybrid Intel CPU it prefers a performance core (Windows and native Linux); WSL2 does
-not expose the topology, so pass `--pin N` explicitly there.
+one CPU and raises its priority (`--pin none` / `--no-priority` disable this). macOS
+cannot pin a process, so `--pin N` is an error there. On a hybrid Intel CPU it prefers a
+performance core (Windows and native Linux); WSL2 does not expose the topology, so pass
+`--pin N` explicitly there.
 
 Direct CMake usage (presets `release`, `debug`, `strict`, `sanitize`):
 
@@ -100,7 +115,12 @@ results stay comparable with earlier runs.
 
 The operation counters are deterministic: with the same seed they must be identical
 on every OS and compiler. The report checks this and `build_report.py
---fail-on-mismatch` exits with status 3 otherwise (this is what CI uses).
+--fail-on-mismatch` exits with status 3 otherwise (this is what CI uses). It also exits
+with 3 when nothing could be compared, when a cell (algorithm, dataset, size) or a
+repetition was measured in only one of the runs (library baselines are exempt), when any
+repetition was INVALID, and when a run has no measured repetition at all. A single run
+has nothing to compare with, so it passes as long as it has valid measurements. The
+reasons are printed on stderr.
 
 Known limitations of the time measurements (also stated in the report):
 
@@ -120,9 +140,10 @@ Known limitations of the time measurements (also stated in the report):
 - `lint`: fails on any cppcheck finding (cppcheck 2.13 from Ubuntu 24.04)
 - `python-lint`: fails on any ruff finding or unformatted file in `scripts/` and
   `tests/` (ruff 0.17.6)
+- `python-3.8`: runs the tests of the Python scripts on the oldest supported version
 - `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan),
   Windows (MSYS2 UCRT64 gcc) and macOS (Apple clang with `SB_STRICT`, Apple Silicon):
-  build with `-Werror`, then `ctest`
+  build with `-Werror` and the matching C++ compiler, then `ctest`
 - `benchmark`: `run_suite.py` on Ubuntu (gcc), Windows (gcc) and macOS (clang) with
   the same seed
 - `compare`: builds the cross-platform report, publishes it as an artifact and in the
@@ -167,7 +188,8 @@ intentional, run `test_sorting --print-golden`, paste its output over the
 `golden_counters` table and review the diff. A test also fails when an algorithm or
 dataset has no entries, so a new one needs the same step. `tests/test_report.py`
 covers the report statistics and the
-counter cross-check (`python -m unittest discover -s tests -p test_report.py`).
+counter cross-check, and `tests/test_run_suite.py` covers `run_suite.py`
+(`python -m unittest discover -s tests -p "test_*.py"`).
 
 Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
 
