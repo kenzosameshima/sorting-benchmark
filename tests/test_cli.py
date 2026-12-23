@@ -177,6 +177,40 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assert_rejected(["--sizes", "50,50"], "--sizes: '50,50'", "50 is repeated")
         self.assert_rejected(["--sizes", "10,20,010"], "--sizes: '10,20,010'", "10 is repeated")
 
+    def test_dataset_dump_path_that_does_not_fit_exits_nonzero(self):
+        # "./" makes the path text long while the real path stays short enough for Windows.
+        # With "/random_10.csv" it fills the 256-byte buffer; "/reversed_10.csv" does not fit.
+        directory = "./" * 118 + "dumps"
+
+        fits = self.run_benchmark("--sizes", "10", "--dataset", "random", "--dump-dataset", directory)
+        too_long = self.run_benchmark("--sizes", "10", "--dataset", "reversed", "--dump-dataset", directory)
+
+        self.assertEqual(fits.returncode, 0, fits.stderr)
+        self.assertEqual(too_long.returncode, 1)
+        self.assertIn(f"too long: {directory}", too_long.stderr)
+        self.assertEqual([path.name for path in (self.tmp / "dumps").iterdir()], ["random_10.csv"])
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "/dev/full is not available")
+    def test_dataset_dump_write_error_exits_nonzero(self):
+        # The small file only fails when it is closed, the large one while it is written.
+        for size in ("10", "5000"):
+            with self.subTest(size=size):
+                dump = self.tmp / "dump" / f"random_{size}.csv"
+                dump.parent.mkdir(exist_ok=True)
+                dump.symlink_to("/dev/full")
+
+                result = self.run_benchmark("--sizes", size, "--dump-dataset", "dump")
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"dump/random_{size}.csv", result.stderr)
+
+    def test_directory_error_does_not_blame_the_results_directory(self):
+        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "missing/dump")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("directory: missing/dump", result.stderr)
+        self.assertNotIn("results directory", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
