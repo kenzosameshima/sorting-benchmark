@@ -77,8 +77,16 @@ svg text { fill: var(--muted); font-size: 11px; font-family: inherit; }
 svg .grid { stroke: var(--line); stroke-width: 1; }
 svg .axis { stroke: var(--muted); stroke-width: 1; }
 svg .guide { stroke: var(--muted); stroke-dasharray: 3 3; }
-.tip { position: absolute; pointer-events: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.18); border-radius: 8px; padding: 8px 10px; font-size: 12px; max-width: 320px; z-index: 5; }
-.tip b { font-weight: 600; } .tip .row { display: flex; gap: 6px; align-items: center; white-space: nowrap; } .tip .dim { color: var(--muted); }
+.tip { position: absolute; pointer-events: none; background: var(--bg); color: var(--fg); border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.18); border-radius: 8px; padding: 6px 10px; font-size: 12px; width: max-content; max-width: calc(100% - 8px); z-index: 5; }
+.tip b { font-weight: 600; } .tip .dim { color: var(--muted); } .tip svg { flex: none; }
+.tip .run { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; }
+.tip .run span { min-width: 0; }
+.tip .grid { display: grid; gap: 0 8px; align-items: center; justify-content: start; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tip .cell, .tip .head { text-align: right; padding-left: 4px; } .tip .head svg { vertical-align: middle; }
+.tip .cv { display: inline-block; min-width: 44px; }
+/* Too many runs for the width: the CV goes below its value and long names may wrap. */
+.tip.stacked { padding: 6px 8px; } .tip.stacked .grid { column-gap: 6px; font-size: 11px; line-height: 1.2; }
+.tip.stacked .cell, .tip.stacked .head { padding-left: 0; } .tip.stacked .cv { display: block; min-width: 0; font-size: 10px; } .tip.stacked b { overflow-wrap: anywhere; white-space: normal; }
 .hint { font-size: 12px; color: var(--muted); margin: 6px 0 0; }
 .tablewrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -463,27 +471,47 @@ function showTip(event, box) {
   let best = DATA.sizes[0], dist = Infinity;
   for (const size of DATA.sizes) { const d = Math.abs(g.px(size) - mx); if (d < dist) { dist = d; best = size; } }
   g.guide.setAttribute("x1", g.px(best)); g.guide.setAttribute("x2", g.px(best)); g.guide.setAttribute("visibility", "visible");
-  const rows = [];
+  // One row per algorithm and one column per visible run.
+  const runs = DATA.runs.filter((r) => g.series.some((sr) => sr.run === r));
+  const byAlg = new Map();
   for (const sr of g.series) {
     const p = sr.pts.find((q) => q.size === best);
-    if (p) rows.push({ sr, p });
+    if (!p) continue;
+    if (!byAlg.has(sr.alg)) byAlg.set(sr.alg, new Map());
+    byAlg.get(sr.alg).set(sr.run, p);
   }
-  rows.sort((a, b) => a.p.v - b.p.v);
+  // Fastest first, by the first visible run that measured the algorithm.
+  const firstValue = (points) => points.get(runs.find((r) => points.has(r))).v;
+  const rows = [...byAlg].sort((a, b) => firstValue(a[1]) - firstValue(b[1]));
+  // Repetitions are stated once per run; a cell with fewer of them says so itself.
+  const repsOf = new Map(runs.map((r) => [r, Math.max(0, ...rows.map(([, points]) => (points.has(r) ? points.get(r).cell.n : 0)))]));
+  const manyRuns = DATA.runs.length > 1;
+  const cellOf = (run, p) => (p
+    ? h("span", { class: "cell" }, g.metric.fmt(p.v), " ",
+      h("span", { class: "dim cv", text: (p.cell.n < repsOf.get(run) ? `${p.cell.n} reps · ` : "") + pct(p.cell.cv) }))
+    : h("span", { class: "cell dim", text: "–" }));
   const tip = $("#tip");
   tip.replaceChildren(
-    h("div", { class: "dim", text: `${state.dataset} · n = ${best.toLocaleString("en-US")}` }),
-    ...rows.map(({ sr, p }) => h("div", { class: "row" },
-      h("span", { class: "swatch", style: `background:${colorOf(sr.alg)}` }),
-      h("b", { text: sr.alg }),
-      DATA.runs.length > 1 ? h("span", { class: "dim", text: sr.run.name }) : null,
-      h("span", { text: g.metric.fmt(p.v) }),
-      h("span", { class: "dim", text: `n=${p.cell.n}${p.cell.cv !== null ? ` · CV ${pct(p.cell.cv)}` : ""}` }))));
+    h("div", { class: "dim", text: `${state.dataset} · n = ${best.toLocaleString("en-US")}${manyRuns ? "" : ` · ${repsOf.get(runs[0])} reps`}` }),
+    ...(manyRuns ? runs.map((r) => h("div", { class: "run" }, runGlyph(r.index), h("span", {}, r.name, h("span", { class: "dim", text: ` · ${repsOf.get(r)} reps` })))) : []),
+    h("div", { class: "grid", style: `grid-template-columns:12px auto repeat(${runs.length},auto)` },
+      h("span"), h("span"), runs.map((r) => h("span", { class: "head dim" }, manyRuns ? runGlyph(r.index) : null, " ", h("span", { class: "cv", text: "CV" }))),
+      rows.map(([alg, points]) => [
+        h("span", { class: "swatch", style: `background:${colorOf(alg)}` }),
+        h("b", { text: alg }),
+        runs.map((r) => cellOf(r, points.get(r)))])));
   tip.hidden = false;
-  const boxRect = box.getBoundingClientRect();
-  let left = event.clientX - boxRect.left + 14, top = event.clientY - boxRect.top + 12;
-  if (left + tip.offsetWidth > boxRect.width - 4) left = event.clientX - boxRect.left - tip.offsetWidth - 14;
-  if (top + tip.offsetHeight > boxRect.height - 4) top = Math.max(4, boxRect.height - tip.offsetHeight - 4);
-  tip.style.left = Math.max(4, left) + "px"; tip.style.top = top + "px";
+  tip.classList.remove("stacked");
+  if (tip.scrollWidth > tip.clientWidth) tip.classList.add("stacked");
+  // Beside the pointer and inside the chart when it fits there; always inside the viewport.
+  const boxRect = box.getBoundingClientRect(), view = document.documentElement;
+  const tw = tip.offsetWidth, th = tip.offsetHeight;
+  let left = event.clientX + 14, top = event.clientY + 12;
+  if (left + tw > boxRect.right - 4) left = event.clientX - tw - 14;
+  if (top + th > boxRect.bottom - 4) top = boxRect.bottom - th - 4;
+  left = Math.max(4, boxRect.left + 4, Math.min(left, view.clientWidth - tw - 4));
+  top = Math.max(4, Math.min(Math.max(top, boxRect.top + 4), view.clientHeight - th - 4));
+  tip.style.left = left - boxRect.left - box.clientLeft + "px"; tip.style.top = top - boxRect.top - box.clientTop + "px";
 }
 
 /* ---------- run-to-run comparison ---------- */
