@@ -42,7 +42,7 @@
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body {
-  margin: 0; background: var(--bg); color: var(--fg);
+  margin: 0; background: var(--bg); color: var(--fg); overflow-wrap: anywhere;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
@@ -64,16 +64,17 @@ dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 ul.checks { list-style: none; padding: 0; margin: 0; }
 ul.checks li { padding: 6px 0; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: baseline; max-width: none; }
 .ok { color: var(--good); font-weight: 600; } .fail { color: var(--bad); font-weight: 600; } .note { color: var(--warn); font-weight: 600; }
+ul.checks li > :first-child { flex: none; }
 .controls { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: end; margin-bottom: 12px; }
-.controls label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; }
-select, button.toggle { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.controls label { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); gap: 3px; min-width: 0; max-width: 100%; }
+select, button.toggle { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; max-width: 100%; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 10px; }
 button.toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; padding: 3px 9px; }
 button.toggle[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
 button.toggle[aria-pressed="false"] > :is(.swatch, svg) { opacity: .4; }
 button.toggle.option[aria-pressed="false"] { text-decoration: none; }
 button.toggle.option[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-.pick { display: inline-flex; }
+.pick { display: inline-flex; max-width: 100%; } .pick button:last-child, .toggle > :is(.swatch, svg) { flex: none; }
 .pick button:first-child { border-radius: 6px 0 0 6px; } .pick button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
 button.toggle:focus-visible, select:focus-visible, summary:focus-visible, .tablewrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
@@ -271,7 +272,7 @@ function renderHeader() {
   const sizes = DATA.sizes.map(fmtSize).join(", ");
   $("#subtitle").textContent =
     `${DATA.runs.length} run${DATA.runs.length > 1 ? "s" : ""} · ${DATA.algorithms.length} algorithms · ` +
-    `${DATA.datasets.length} dataset${DATA.datasets.length > 1 ? "s" : ""} · sizes ${sizes}`;
+    `${DATA.datasets.length} dataset${DATA.datasets.length > 1 ? "s" : ""} · ${sizes ? `sizes ${sizes}` : "no measurements"}`;
 }
 const bytesToGiB = (b) => (b ? (b / 2 ** 30).toFixed(1) + " GiB" : "?");
 function renderRuns() {
@@ -452,7 +453,7 @@ function renderChart() {
   $("#chart-hint").textContent = (metric.bars ? `Bars: ${state.bars ? metric.bars : "hidden"}. ` : "") +
     (log ? "Points with a value of 0 cannot be drawn on a log axis. " : "") + "Hover or tap the chart for exact values, or open the table below." +
     (series.length < allSeries.length ? " Library functions do not expose this counter, so they are not plotted." : "");
-  svg.setAttribute("aria-label", `${metricLabel(state.metric)} by input size, dataset ${state.dataset}`);
+  svg.setAttribute("aria-label", `${metricLabel(state.metric)} by input size, ${state.dataset ? `dataset ${state.dataset}` : "no data"}`);
   if (!series.length) { svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, allSeries.length ? "Not observable for library functions" : "No data for this selection")); chartGeometry = null; return; }
 
   const values = [];
