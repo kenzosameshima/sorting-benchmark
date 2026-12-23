@@ -34,6 +34,7 @@ reporting.
 - src/output/: CSV writer
 - tests/test_sorting.c: sorting, validation and golden-counter tests (C)
 - tests/test_report.py: tests for the report tooling (Python)
+- tests/test_run_suite.py: tests for `run_suite.py` (Python)
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
 - CMakeLists.txt, CMakePresets.json: build system
@@ -120,6 +121,7 @@ Known limitations of the time measurements (also stated in the report):
 - `lint`: fails on any cppcheck finding (cppcheck 2.13 from Ubuntu 24.04)
 - `python-lint`: fails on any ruff finding or unformatted file in `scripts/` and
   `tests/` (ruff 0.17.6)
+- `python-3.8`: runs the tests of the Python scripts on the oldest supported version
 - `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan),
   Windows (MSYS2 UCRT64 gcc) and macOS (Apple clang with `SB_STRICT`, Apple Silicon):
   build with `-Werror`, then `ctest`
@@ -167,7 +169,8 @@ intentional, run `test_sorting --print-golden`, paste its output over the
 `golden_counters` table and review the diff. A test also fails when an algorithm or
 dataset has no entries, so a new one needs the same step. `tests/test_report.py`
 covers the report statistics and the
-counter cross-check (`python -m unittest discover -s tests -p test_report.py`).
+counter cross-check, and `tests/test_run_suite.py` covers `run_suite.py`
+(`python -m unittest discover -s tests -p "test_*.py"`).
 
 Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
 

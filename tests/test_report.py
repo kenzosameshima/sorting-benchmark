@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import io
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -62,6 +65,12 @@ def make_rows(scale: float = 1.0, comparisons_shift: int = 0) -> list[dict]:
                 }
             )
     return rows
+
+
+def write_text_py38(self: Path, data: str, encoding: str | None = None, errors: str | None = None) -> int:
+    """Path.write_text as it was before Python 3.10 added the newline parameter."""
+    with self.open("w", encoding=encoding, errors=errors) as handle:
+        return handle.write(data)
 
 
 class StatisticsTests(unittest.TestCase):
@@ -204,6 +213,18 @@ class ReportTests(unittest.TestCase):
         run = write_run(self.tmp / "a", make_rows(), "a")
         payload = self.payload(run / "results" / "results.csv")
         self.assertEqual(len(payload["runs"]), 1)
+
+    def test_main_writes_html_and_markdown_with_lf_on_python_38(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "my-run")
+        html, markdown = self.tmp / "out" / "report.html", self.tmp / "out" / "summary.md"
+        argv = ["build_report.py", str(run), "--output", str(html), "--markdown", str(markdown)]
+        old_write_text = mock.patch.object(Path, "write_text", write_text_py38)
+        with mock.patch.object(sys, "argv", argv), old_write_text, contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(br.main(), 0)
+        for output in (html, markdown):
+            content = output.read_bytes()
+            self.assertIn(b"my-run", content)
+            self.assertNotIn(b"\r", content)
 
 
 if __name__ == "__main__":

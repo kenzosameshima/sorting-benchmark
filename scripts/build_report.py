@@ -496,6 +496,14 @@ def render_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def write_output(path: Path, text: str) -> None:
+    """Write UTF-8 text with LF line endings on every OS."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Not Path.write_text: its newline parameter needs Python 3.10.
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -515,12 +523,10 @@ def main() -> int:
     runs = [load_run(path) for path in args.inputs]
     payload = build_payload(runs, args.baseline, args.title)
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    args.output.write_text(render_html(payload), encoding="utf-8", newline="\n")
+    write_output(args.output, render_html(payload))
     print(f"report written: {args.output} ({args.output.stat().st_size // 1024} KiB, {len(runs)} run(s))")
     if args.markdown:
-        args.markdown.parent.mkdir(parents=True, exist_ok=True)
-        args.markdown.write_text(render_markdown(payload), encoding="utf-8", newline="\n")
+        write_output(args.markdown, render_markdown(payload))
         print(f"markdown written: {args.markdown}")
 
     problems = any(c["mismatches"] for c in payload["counter_checks"]) or any(

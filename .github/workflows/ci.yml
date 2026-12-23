@@ -79,6 +79,22 @@ jobs:
       - name: Check formatting
         run: ruff format --check scripts tests
 
+  # README promises Python 3.8+, so run the script tests on 3.8 itself. Pinned to
+  # ubuntu-24.04: setup-python has no 3.8 build for newer Ubuntu releases.
+  python-oldest:
+    name: python-3.8
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.8"
+
+      # test_cli.py skips itself here: it needs the compiled benchmark.
+      - name: Test the Python scripts
+        run: python -m unittest discover -s tests -p "test_*.py"
+
   # Build with strict warnings as errors and run unit + golden-counter tests on
   # every supported OS/compiler/option combination.
   build-test:
