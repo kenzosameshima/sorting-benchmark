@@ -307,16 +307,21 @@ function renderChecks() {
     h("span", { class: kind === "ok" ? "ok" : kind === "fail" ? "fail" : "note", text: kind === "ok" ? "✓ pass" : kind === "fail" ? "✗ fail" : "! note" }),
     h("span", {}, text, detail ? h("div", { class: "hint", text: detail }) : null)));
   if (DATA.counter_checks.length === 0) add("note", "Single run: counters cannot be cross-checked against another platform. Add a second run to enable this check.");
+  const measured = (run) => (run.measured_rows === undefined ? Object.keys(run.cells).length : run.measured_rows);
   for (const c of DATA.counter_checks) {
     const a = DATA.runs[c.a].name, b = DATA.runs[c.b].name;
     const missing = c.missing || [];
     if (c.mismatches) add("fail", `Counters differ between ${a} and ${b}: ${c.mismatches} of ${c.compared} repetitions`, c.examples.join(" · "));
-    else if (c.compared) add("ok", `Counters identical between ${a} and ${b}`, `${c.compared} repetitions compared (comparisons, swaps and movements match exactly): same datasets were sorted by the same algorithms.`);
-    else if (!missing.length) add("note", `${a} vs ${b}: no repetition in common to compare.`);
+    else if (c.compared && c.status === "OK") add("ok", `Counters identical between ${a} and ${b}`, `${c.compared} repetitions compared (comparisons, swaps and movements match exactly): same datasets were sorted by the same algorithms.`);
+    else if (c.compared) add("ok", `Counters identical in the repetitions shared by ${a} and ${b}`, `${c.compared} repetitions compared (comparisons, swaps and movements match exactly).`);
+    else if (!c.status && !missing.length) add("note", `${a} vs ${b}: no repetition in common to compare.`);
+    else if (c.status) add("fail", `Counters of ${a} and ${b} could not be compared`,
+      missing.length || c.examples.length ? "The runs have no repetition in common."
+        : measured(DATA.runs[c.a]) || measured(DATA.runs[c.b]) ? "Only library algorithms were measured. Their counters depend on the platform's library, so they are not compared."
+          : "Neither run has any measurement.");
     if (!c.mismatches && c.examples.length) add("fail", `Some repetitions exist in only one of ${a} and ${b}`, c.examples.join(" · "));
     if (missing.length) add("fail", `${missing.length} cell(s) measured in only one of ${a} and ${b}`, missing.map((id) => id.replaceAll("|", " / ")).join(", "));
   }
-  const measured = (run) => (run.measured_rows === undefined ? Object.keys(run.cells).length : run.measured_rows);
   for (const run of DATA.runs) {
     if (run.invalid_rows) add("fail", `${run.name}: ${run.invalid_rows} repetition(s) produced an unsorted result or a corrupted permutation (INVALID).`);
     if (!measured(run)) add("note", `${run.name}: there are no measurements in this run.`);
