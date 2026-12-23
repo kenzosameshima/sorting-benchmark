@@ -2,7 +2,9 @@
 
 import csv
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,13 +19,14 @@ class BenchmarkCliTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(tmp.name)
 
-    def run_benchmark(self, *args):
+    def run_benchmark(self, *args, **options):
         return subprocess.run(
             [BENCHMARK, "--seed", "42", "--repetitions", "1", *args],
             cwd=self.tmp,
             capture_output=True,
             text=True,
             check=False,
+            **options,
         )
 
     def test_seed_reproduces_dataset_whatever_else_runs(self):
@@ -61,12 +64,212 @@ class BenchmarkCliTest(unittest.TestCase):
 
         self.assertNotEqual(self.run_benchmark("--sizes", "10").returncode, 0)
 
+    def test_result_file_that_cannot_be_opened_keeps_the_other_one(self):
+        results = self.tmp / "results"
+
+        for blocked, other in (("summary.csv", "results.csv"), ("results.csv", "summary.csv")):
+            for previous in ("previous results", None):
+                with self.subTest(blocked=blocked, previous=previous):
+                    shutil.rmtree(results, ignore_errors=True)
+                    (results / blocked).mkdir(parents=True)
+                    if previous:
+                        (results / other).write_text(previous)
+
+                    result = self.run_benchmark("--sizes", "10")
+
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(f"results/{blocked}", result.stderr)
+                    if previous:
+                        self.assertEqual((results / other).read_text(), previous)
+                    else:
+                        self.assertFalse((results / other).exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "needs an enforced address space limit")
+    def test_allocation_failure_keeps_previous_results(self):
+        def limit_memory():
+            import resource
+
+            resource.setrlimit(resource.RLIMIT_AS, (2**30, 2**30))
+
+        if subprocess.run([BENCHMARK, "--help"], capture_output=True, preexec_fn=limit_memory, check=False).returncode:
+            self.skipTest("the program cannot start with this limit (sanitizer build)")
+
+        self.run_benchmark("--sizes", "10")
+        before = (self.tmp / "results" / "results.csv").read_text()
+
+        for args in (["--sizes", "10,2147483647"], ["--sizes", "10", "--repetitions", "2147483647"]):
+            with self.subTest(args=args):
+                result = self.run_benchmark(*args, preexec_fn=limit_memory, timeout=30)
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Failed to allocate", result.stderr)
+                self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
+
     def test_unwritable_dataset_dump_exits_nonzero(self):
         (self.tmp / "not_a_dir").write_text("")
 
         result = self.run_benchmark("--sizes", "10", "--dump-dataset", "not_a_dir")
 
         self.assertNotEqual(result.returncode, 0)
+
+    def test_no_runnable_size_fails_and_keeps_previous_results(self):
+        self.run_benchmark("--sizes", "10")
+        before = (self.tmp / "results" / "results.csv").read_text()
+
+        for args in (["--sizes", "1000", "--max-size", "100"], ["--mode", "quick", "--max-size", "50"]):
+            with self.subTest(args=args):
+                result = self.run_benchmark(*args)
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("--max-size", result.stderr)
+                self.assertNotIn("Experiments finished", result.stdout)
+                self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
+
+    def test_help_prints_usage_to_stdout(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag=flag):
+                result = self.run_benchmark(flag)
+
+                self.assertEqual(result.returncode, 0)
+                self.assertTrue(result.stdout.startswith("Usage: "), result.stdout)
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def assert_rejected(self, args, *expected):
+        """The first line of stderr has every expected text, the usage follows and nothing runs."""
+        result = self.run_benchmark(*args)
+        first_line, _, rest = result.stderr.partition("\n")
+
+        self.assertEqual(result.returncode, 1)
+        for text in expected:
+            self.assertIn(text, first_line)
+        self.assertTrue(rest.startswith("Usage: "), result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_unknown_argument_is_named(self):
+        self.assert_rejected(["--bogus"], "--bogus")
+
+    def test_missing_value_names_the_argument(self):
+        for argument in (
+            "--mode",
+            "--seed",
+            "--repetitions",
+            "--max-size",
+            "--skip-quadratic-after",
+            "--dataset",
+            "--dump-dataset",
+            "--sizes",
+        ):
+            with self.subTest(argument=argument):
+                self.assert_rejected([argument], "Missing value", argument)
+
+    def test_invalid_value_is_named(self):
+        for argument, value in (
+            ("--mode", "slow"),
+            ("--dataset", "unknown"),
+            ("--seed", "abc"),
+            ("--seed", ""),
+            ("--seed", "1x"),
+            ("--repetitions", "0"),
+            ("--max-size", "0"),
+            ("--skip-quadratic-after", "1.5"),
+            ("--sizes", "0"),
+            ("--sizes", "10;20"),
+            ("--dump-dataset", ""),
+            ("--dump-dataset", "--help"),
+            ("--dump-dataset", "-dir"),
+        ):
+            with self.subTest(argument=argument, value=value):
+                self.assert_rejected([argument, value], f"{argument}: '{value}'")
+
+    def test_numbers_out_of_range_or_not_plain_digits_are_rejected(self):
+        uint32_overflow = "4294967296"
+        int_overflow = "2147483648"
+        overflows = {
+            "--seed": uint32_overflow,
+            "--repetitions": int_overflow,
+            "--max-size": int_overflow,
+            "--skip-quadratic-after": int_overflow,
+            "--sizes": int_overflow,
+        }
+
+        for argument, overflow in overflows.items():
+            # 99999999999 saturates a 32-bit long; the longer ones overflow or wrap a 64-bit one.
+            for value in (
+                overflow,
+                "99999999999",
+                "99999999999999999999",
+                "-18446744073709551615",
+                "-1",
+                "+1",
+                " 1",
+                "\t1",
+            ):
+                with self.subTest(argument=argument, value=value):
+                    self.assert_rejected([argument, value], argument, value)
+
+    def test_largest_seed_is_accepted(self):
+        result = self.run_benchmark("--sizes", "10", "--seed", "4294967295")
+
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("Seed: 4294967295", result.stdout)
+
+    def test_malformed_size_lists_are_rejected(self):
+        for value in ("100,", ",100", "100,,200", "100, 200", "100,-1", "100,99999999999"):
+            with self.subTest(value=value):
+                self.assert_rejected(["--sizes", value], f"--sizes: '{value}'")
+
+    def test_repeated_size_is_rejected(self):
+        self.assert_rejected(["--sizes", "50,50"], "--sizes: '50,50'", "50 is repeated")
+        self.assert_rejected(["--sizes", "10,20,010"], "--sizes: '10,20,010'", "10 is repeated")
+
+    # 241 characters of path text for a directory named "dumps": with "/random_10.csv" it
+    # fills the 256-byte buffer, with "/reversed_10.csv" it does not fit.
+    LONG_DUMP_DIRECTORY = "./" * 118 + "dumps"
+
+    def test_dataset_dump_path_that_does_not_fit_exits_nonzero(self):
+        result = self.run_benchmark(
+            "--sizes", "10", "--dataset", "reversed", "--dump-dataset", self.LONG_DUMP_DIRECTORY
+        )
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"too long: {self.LONG_DUMP_DIRECTORY}", result.stderr)
+        self.assertFalse((self.tmp / "dumps").exists())
+
+    @unittest.skipIf(os.name == "nt", "Windows applies MAX_PATH before it collapses './'")
+    def test_longest_dataset_dump_path_is_written(self):
+        result = self.run_benchmark("--sizes", "10", "--dataset", "random", "--dump-dataset", self.LONG_DUMP_DIRECTORY)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([path.name for path in (self.tmp / "dumps").iterdir()], ["random_10.csv"])
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "/dev/full is not available")
+    def test_dataset_dump_write_error_exits_nonzero(self):
+        # The small file only fails when it is closed, the large one while it is written.
+        for size in ("10", "5000"):
+            with self.subTest(size=size):
+                dump = self.tmp / "dump" / f"random_{size}.csv"
+                dump.parent.mkdir(exist_ok=True)
+                dump.symlink_to("/dev/full")
+
+                result = self.run_benchmark("--sizes", size, "--dump-dataset", "dump")
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"dump/random_{size}.csv", result.stderr)
+
+    def test_dataset_dump_directory_may_start_with_a_dash_after_dot_slash(self):
+        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "./-dir")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.tmp / "-dir" / "random_10.csv").is_file())
+
+    def test_directory_error_does_not_blame_the_results_directory(self):
+        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "missing/dump")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("directory: missing/dump", result.stderr)
+        self.assertNotIn("results directory", result.stderr)
 
 
 if __name__ == "__main__":

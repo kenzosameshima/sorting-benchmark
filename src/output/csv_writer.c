@@ -23,7 +23,17 @@ static int ensure_output_directory(const char *path) {
     return 1;
   }
 
-  fprintf(stderr, "Failed to create results directory: %s\n", path);
+  fprintf(stderr, "Failed to create output directory: %s\n", path);
+  return 0;
+}
+
+/* length is the snprintf result: a cut path would name another file. */
+static int path_fits(int length, size_t size, const char *directory) {
+  if (length >= 0 && (size_t)length < size) {
+    return 1;
+  }
+
+  fprintf(stderr, "Output path is too long: %s\n", directory);
   return 0;
 }
 
@@ -38,6 +48,53 @@ static void write_csv_field(FILE *file, const char *value) {
   fputc('"', file);
 }
 
+static int file_exists(const char *path) {
+  FILE *file = fopen(path, "r");
+
+  if (!file) {
+    return errno != ENOENT;
+  }
+
+  fclose(file);
+  return 1;
+}
+
+static FILE *open_result_file(const char *path, const char *mode) {
+  FILE *file = fopen(path, mode);
+
+  if (!file) {
+    fprintf(stderr, "Failed to open results file: %s\n", path);
+  }
+
+  return file;
+}
+
+/*
+ * Append mode needs the same permissions as "w" but does not erase the file, so
+ * a failure here leaves the previous results of both files as they were.
+ */
+static int can_write_result_files(const char *runs_path, const char *summary_path) {
+  int runs_existed = file_exists(runs_path);
+  FILE *runs = open_result_file(runs_path, "a");
+  FILE *summary;
+
+  if (!runs) {
+    return 0;
+  }
+  fclose(runs);
+
+  summary = open_result_file(summary_path, "a");
+  if (!summary) {
+    if (!runs_existed) {
+      remove(runs_path);
+    }
+    return 0;
+  }
+
+  fclose(summary);
+  return 1;
+}
+
 int open_result_files(ResultFiles *files, const char *directory) {
   char runs_path[256];
   char summary_path[256];
@@ -45,24 +102,26 @@ int open_result_files(ResultFiles *files, const char *directory) {
   files->runs = NULL;
   files->summary = NULL;
 
-  if (!ensure_output_directory(directory)) {
+  if (!path_fits(snprintf(runs_path, sizeof(runs_path), "%s/results.csv", directory),
+                 sizeof(runs_path),
+                 directory) ||
+      !path_fits(snprintf(summary_path, sizeof(summary_path), "%s/summary.csv", directory),
+                 sizeof(summary_path),
+                 directory)) {
     return 0;
   }
 
-  if (snprintf(runs_path, sizeof(runs_path), "%s/results.csv", directory) < 0 ||
-      snprintf(summary_path, sizeof(summary_path), "%s/summary.csv", directory) < 0) {
+  if (!ensure_output_directory(directory) || !can_write_result_files(runs_path, summary_path)) {
     return 0;
   }
 
-  files->runs = fopen(runs_path, "w");
+  files->runs = open_result_file(runs_path, "w");
   if (!files->runs) {
-    fprintf(stderr, "Failed to open detailed results file.\n");
     return 0;
   }
 
-  files->summary = fopen(summary_path, "w");
+  files->summary = open_result_file(summary_path, "w");
   if (!files->summary) {
-    fprintf(stderr, "Failed to open summary file.\n");
     fclose(files->runs);
     files->runs = NULL;
     return 0;
@@ -74,12 +133,15 @@ int open_result_files(ResultFiles *files, const char *directory) {
 int write_dataset_csv(const char *directory, const char *dataset, int n, const Image images[]) {
   char path[256];
   FILE *file;
+  int write_failed;
 
-  if (!ensure_output_directory(directory)) {
+  if (!path_fits(snprintf(path, sizeof(path), "%s/%s_%d.csv", directory, dataset, n),
+                 sizeof(path),
+                 directory)) {
     return 0;
   }
 
-  if (snprintf(path, sizeof(path), "%s/%s_%d.csv", directory, dataset, n) < 0) {
+  if (!ensure_output_directory(directory)) {
     return 0;
   }
 
@@ -94,7 +156,13 @@ int write_dataset_csv(const char *directory, const char *dataset, int n, const I
     fprintf(file, "%d,%d\n", images[i].id, images[i].size);
   }
 
-  fclose(file);
+  /* Buffered data may only fail to reach the disk when the file is closed. */
+  write_failed = ferror(file);
+  if (fclose(file) != 0 || write_failed) {
+    fprintf(stderr, "Failed to write dataset file: %s\n", path);
+    return 0;
+  }
+
   return 1;
 }
 
