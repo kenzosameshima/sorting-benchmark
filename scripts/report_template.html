@@ -397,16 +397,23 @@ function markerShape(shape, x, y, r, color) {
 
 /* ---------- chart ---------- */
 function logTicks(min, max) {
+  const ticks = mantissaTicks(min, max, [1, 2, 5]);
+  if (ticks.length >= 3) return ticks;
+  // Narrow range: use every digit, or even steps when it is too narrow for that.
+  const fine = mantissaTicks(min, max, [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  return fine.length >= 3 ? fine : linearTicks(min, max, 8);
+}
+function mantissaTicks(min, max, digits) {
   const out = [];
   for (let e = Math.floor(Math.log10(min)); e <= Math.ceil(Math.log10(max)); e++)
-    for (const m of [1, 2, 5]) {
+    for (const m of digits) {
       const v = m * 10 ** e;
       if (v >= min / 1.0001 && v <= max * 1.0001) out.push({ v, major: m === 1 });
     }
   return out;
 }
-function linearTicks(min, max) {
-  const span = max - min, raw = span / 5, mag = 10 ** Math.floor(Math.log10(raw));
+function linearTicks(min, max, count = 5) {
+  const span = max - min, raw = span / count, mag = 10 ** Math.floor(Math.log10(raw));
   const step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw) || mag * 10;
   const out = [];
   for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-9; v += step) out.push({ v, major: true });
