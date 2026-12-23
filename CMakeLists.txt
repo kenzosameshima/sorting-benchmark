@@ -115,19 +115,22 @@ add_test(NAME benchmark_smoke
 set_tests_properties(benchmark_smoke PROPERTIES
   PASS_REGULAR_EXPRESSION "Experiments finished")
 
-# Tests for the Python report tooling (standard library only). Skipped when no
+# Tests for the Python scripts (standard library only). Skipped when no
 # interpreter is available so the C build never depends on Python.
 find_package(Python3 COMPONENTS Interpreter QUIET)
 if(Python3_Interpreter_FOUND)
   add_test(NAME report_scripts
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
             -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_report.py)
+  add_test(NAME run_suite_script
+    COMMAND ${Python3_EXECUTABLE} -m unittest discover
+            -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_run_suite.py)
   add_test(NAME benchmark_cli
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py)
   set_tests_properties(benchmark_cli PROPERTIES
     ENVIRONMENT "SB_BENCHMARK=$<TARGET_FILE:benchmark>")
 else()
-  message(STATUS "Python 3 not found: report and CLI tests are skipped")
+  message(STATUS "Python 3 not found: script and CLI tests are skipped")
 endif()
 
 # ---------------------------------------------------------------------------

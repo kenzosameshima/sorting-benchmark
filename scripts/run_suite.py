@@ -478,7 +478,9 @@ def main() -> int:
     info["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     info["duration_seconds"] = round(time.perf_counter() - start, 3)
     info["exit_code"] = exit_code
-    (run_dir / "run_info.json").write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n")
+    # Not Path.write_text: its newline parameter needs Python 3.10.
+    with (run_dir / "run_info.json").open("w", encoding="utf-8", newline="\n") as info_file:
+        info_file.write(json.dumps(info, indent=2) + "\n")
     log(f"wrote {run_dir / 'run_info.json'}")
 
     if exit_code != 0:
