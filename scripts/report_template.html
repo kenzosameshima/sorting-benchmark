@@ -444,6 +444,7 @@ function renderChart() {
   const M = { l: 64, r: 16, t: 14, b: 40 };
   svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.replaceChildren();
+  $("#tip").hidden = true;
   const metric = METRICS[state.metric];
   const allSeries = collectSeries(), series = allSeries.filter((sr) => sr.observable);
   const log = state.scale === "log";
@@ -514,7 +515,13 @@ function renderChart() {
   const onMove = (event) => showTip(event, box);
   overlay.addEventListener("pointermove", onMove);
   overlay.addEventListener("pointerdown", onMove);
-  overlay.addEventListener("pointerleave", () => { $("#tip").hidden = true; guide.setAttribute("visibility", "hidden"); });
+  // A finger leaves when it lifts: keep the tooltip then, and close it on a tap elsewhere or on a scroll.
+  overlay.addEventListener("pointerleave", (event) => { if (event.pointerType !== "touch") hideTip(); });
+  overlay.addEventListener("pointercancel", hideTip);
+}
+function hideTip() {
+  $("#tip").hidden = true;
+  if (chartGeometry) chartGeometry.guide.setAttribute("visibility", "hidden");
 }
 function showTip(event, box) {
   const g = chartGeometry; if (!g) return;
@@ -719,6 +726,7 @@ function renderQuality() {
 /* ---------- boot ---------- */
 function renderExplore() { renderChart(); renderMissing(); renderValues(); }
 function renderAll() { renderExplore(); renderCross(); renderQuality(); }
+document.addEventListener("pointerdown", (event) => { if (!chartGeometry || event.target !== chartGeometry.overlay) hideTip(); });
 renderHeader(); renderRuns(); renderChecks(); renderControls(); renderAll();
 if (typeof ResizeObserver !== "undefined") {
   let last = 0;
