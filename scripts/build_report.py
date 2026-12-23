@@ -449,8 +449,12 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
     unique_names(runs)
     aggregated = [aggregate_run(run, baseline, rng) for run in runs]
 
-    skipped_cells = [{key: n for key, n in run["skipped"].items() if key not in run["rows"]} for run in runs]
-    listed = {key for run in runs for key in run["rows"]}.union(*skipped_cells)
+    # After an INVALID repetition the benchmark marks the rest of the cell SKIPPED: that is not a skipped cell.
+    skipped_cells = [
+        {key: n for key, n in run["skipped"].items() if key not in run["rows"] and key not in run["invalid"]}
+        for run in runs
+    ]
+    listed = {key for run in runs for key in (*run["rows"], *run["invalid"])}.union(*skipped_cells)
     algorithms = sorted({key[0] for key in listed}, key=lambda a: sort_key(a, ALGORITHM_ORDER))
     datasets = sorted({key[1] for key in listed}, key=lambda d: sort_key(d, DATASET_ORDER))
     sizes = sorted({key[2] for key in listed})
@@ -525,6 +529,7 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
                 "invalid_rows": sum(run["invalid"].values()),
                 "measured_rows": sum(len(reps) for reps in run["rows"].values()),
                 "skipped_cells": {cell_id(*key): n for key, n in skipped_cells[i].items()},
+                "invalid_cells": {cell_id(*key): n for key, n in run["invalid"].items()},
                 "library_baselines": sorted(run["library_baselines"]),
             }
             for i, run in enumerate(runs)
