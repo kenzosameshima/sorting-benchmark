@@ -176,6 +176,9 @@ class BenchmarkCliTest(unittest.TestCase):
             ("--skip-quadratic-after", "1.5"),
             ("--sizes", "0"),
             ("--sizes", "10;20"),
+            ("--dump-dataset", ""),
+            ("--dump-dataset", "--help"),
+            ("--dump-dataset", "-dir"),
         ):
             with self.subTest(argument=argument, value=value):
                 self.assert_rejected([argument, value], f"{argument}: '{value}'")
@@ -254,6 +257,12 @@ class BenchmarkCliTest(unittest.TestCase):
 
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(f"dump/random_{size}.csv", result.stderr)
+
+    def test_dataset_dump_directory_may_start_with_a_dash_after_dot_slash(self):
+        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "./-dir")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.tmp / "-dir" / "random_10.csv").is_file())
 
     def test_directory_error_does_not_blame_the_results_directory(self):
         result = self.run_benchmark("--sizes", "10", "--dump-dataset", "missing/dump")
