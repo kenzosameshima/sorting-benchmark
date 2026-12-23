@@ -73,20 +73,39 @@ REQUIRED_COLUMNS = (
     "swaps",
     "movements",
 )
-# run_info.json: sections that must be objects, and (section, field) pairs the report uses as text.
+# run_info.json: sections that must be objects, and the type of every field the report shows.
+# A null field counts as unknown.
 INFO_SECTIONS = ("system", "compiler", "cxx_compiler", "cmake", "git", "pinning")
-INFO_TEXT_FIELDS = (
-    (None, "label"),
-    (None, "display_name"),
-    ("git", "commit"),
-    ("compiler", "banner"),
-    ("system", "cpu_model"),
-)
+INFO_FIELDS: dict[str, tuple[Any, tuple[str, ...]]] = {
+    "a string": (
+        str,
+        (
+            "label",
+            "display_name",
+            "priority",
+            "started_at",
+            "system.cpu_model",
+            "system.os",
+            "compiler.banner",
+            "compiler.target",
+            "cmake.build_type",
+            "cmake.generator",
+            "pinning.reason",
+            "git.commit",
+        ),
+    ),
+    "a number": (
+        (int, float),
+        ("duration_seconds", "exit_code", "system.logical_cpus", "system.memory_bytes", "pinning.cpu"),
+    ),
+    "true or false": (bool, ("system.is_wsl", "git.dirty")),
+}
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
 FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
 MIN_REPS_WARN = 10
-MAX_SECONDS = 1e9  # a longer time in the CSV is corrupt, and could overflow the statistics
+# The benchmark writes times with nine decimals. Values outside this range are corrupt and could overflow a ratio.
+MIN_SECONDS, MAX_SECONDS = 1e-9, 1e9
 MAX_EXAMPLES = 5  # differences spelled out per counter check
 
 
@@ -193,7 +212,7 @@ def load_info(path: Path) -> dict[str, Any]:
         return value
 
     try:
-        info = json.loads(path.read_text(encoding="utf-8"), parse_constant=finite, parse_float=finite)
+        info = json.loads(path.read_text(encoding="utf-8-sig"), parse_constant=finite, parse_float=finite)
     except (OSError, ValueError, RecursionError) as exc:
         raise SystemExit(f"error: {path}: not valid JSON: {exc}") from None
     if not isinstance(info, dict):
@@ -203,10 +222,19 @@ def load_info(path: Path) -> dict[str, Any]:
             del info[section]
         elif not isinstance(info.get(section, {}), dict):
             raise SystemExit(f"error: {path}: {section} must be an object")
-    for section, field in INFO_TEXT_FIELDS:
-        value = (info.get(section, {}) if section else info).get(field)
-        if value is not None and not isinstance(value, str):
-            raise SystemExit(f"error: {path}: {field} must be a string")
+    for expected, (types, fields) in INFO_FIELDS.items():
+        for field in fields:
+            section, _, name = field.rpartition(".")
+            value = (info.get(section, {}) if section else info).get(name)
+            # bool is a subclass of int, but true is not a number here.
+            if value is not None and (not isinstance(value, types) or (isinstance(value, bool) and types is not bool)):
+                raise SystemExit(f"error: {path}: {field} must be {expected}")
+    arguments = info.get("benchmark_args")
+    if arguments is not None and not (isinstance(arguments, list) and all(isinstance(a, str) for a in arguments)):
+        raise SystemExit(f"error: {path}: benchmark_args must be a list of strings")
+    power = info.get("system", {}).get("power")
+    if power is not None and not (isinstance(power, dict) and all(isinstance(v, str) for v in power.values())):
+        raise SystemExit(f"error: {path}: system.power must be an object of strings")
     return info
 
 
@@ -225,7 +253,7 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
     """Yield (line number, record) with checked, converted fields; any defect ends in a one-line error."""
     line = 1
     try:
-        with path.open(newline="", encoding="utf-8") as handle:
+        with path.open(newline="", encoding="utf-8-sig") as handle:  # spreadsheets add a byte order mark
             reader = csv.DictReader(handle)
             missing = [column for column in REQUIRED_COLUMNS if column not in (reader.fieldnames or ())]
             if missing:
@@ -243,6 +271,8 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
                     record[column] = parse_field(record, column, int, 2**31)
                 if record["status"] == "OK":
                     record["time"] = parse_field(record, "time", float, MAX_SECONDS)
+                    if 0 < record["time"] < MIN_SECONDS:
+                        raise ValueError(f"invalid time {record['time']!r}")
                     for column in ("comparisons", "swaps", "movements"):
                         record[column] = parse_field(record, column, int, 2**64)
                 yield line, record
