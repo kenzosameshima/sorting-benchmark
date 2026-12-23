@@ -6,14 +6,14 @@ static void heapify(Image arr[], int n, int i, Metrics *metrics) {
   int r = 2 * i + 2;
 
   if (l < n) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[l].size > arr[largest].size) {
       largest = l;
     }
   }
 
   if (r < n) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[r].size > arr[largest].size) {
       largest = r;
     }

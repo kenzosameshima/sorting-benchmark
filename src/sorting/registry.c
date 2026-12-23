@@ -1,5 +1,11 @@
 #include "sort_algorithm.h"
 
+#if SB_COUNTING
+#define REGISTRY_GETTER get_sort_algorithms
+#else
+#define REGISTRY_GETTER get_uncounted_sort_algorithms
+#endif
+
 static void run_bubble(Image arr[], int n, Image temp[], Metrics *metrics) {
   (void)temp;
   bubble_sort(arr, n, metrics);
@@ -58,7 +64,7 @@ static void run_std_stable_sort(Image arr[], int n, Image temp[], Metrics *metri
   std_stable_sort(arr, n, metrics);
 }
 
-const SortAlgorithm *get_sort_algorithms(size_t *count) {
+const SortAlgorithm *REGISTRY_GETTER(size_t *count) {
   static const SortAlgorithm algorithms[] = {
     {"bubble", "Quadratic adjacent-swap stable sort", run_bubble, 1, 1, 0, 0},
     {"selection", "Quadratic minimum-selection in-place sort", run_selection, 1, 0, 0, 0},

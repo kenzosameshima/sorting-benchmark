@@ -1,7 +1,7 @@
 #include "common.h"
 
 static int median_of_three(Image arr[], int a, int b, int c, Metrics *metrics) {
-  metrics->comparisons++;
+  COUNT(metrics->comparisons, 1);
   if (arr[a].size > arr[b].size) {
     int temp = a;
     a = b;
@@ -9,13 +9,13 @@ static int median_of_three(Image arr[], int a, int b, int c, Metrics *metrics) {
   }
 
   /* Now arr[a] <= arr[b]. Only the larger of a and c matters from here on. */
-  metrics->comparisons++;
+  COUNT(metrics->comparisons, 1);
   if (arr[a].size > arr[c].size) {
     c = a;
   }
 
   /* The median is the smaller of b and that larger value. */
-  metrics->comparisons++;
+  COUNT(metrics->comparisons, 1);
   if (arr[b].size > arr[c].size) {
     b = c;
   }
@@ -31,14 +31,14 @@ static void partition_3way(Image arr[], int low, int high, int *lt, int *gt, Met
     swap_images_counted(&arr[low], &arr[pivot_index], metrics);
   }
   Image pivot = arr[low];
-  metrics->movements++;
+  COUNT(metrics->movements, 1);
 
   *lt = low;
   *gt = high;
   int i = low;
 
   while (i <= *gt) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[i].size < pivot.size) {
       if (*lt != i) {
         swap_images_counted(&arr[*lt], &arr[i], metrics);
@@ -48,7 +48,7 @@ static void partition_3way(Image arr[], int low, int high, int *lt, int *gt, Met
       continue;
     }
 
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[i].size > pivot.size) {
       if (i != *gt) {
         swap_images_counted(&arr[i], &arr[*gt], metrics);

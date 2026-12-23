@@ -6,28 +6,28 @@ static void merge(Image arr[], int left, int mid, int right, Image temp[], Metri
   int k = left;
 
   while (i <= mid && j <= right) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[i].size <= arr[j].size) {
       temp[k++] = arr[i++];
     } else {
       temp[k++] = arr[j++];
     }
-    metrics->movements++;
+    COUNT(metrics->movements, 1);
   }
 
   while (i <= mid) {
     temp[k++] = arr[i++];
-    metrics->movements++;
+    COUNT(metrics->movements, 1);
   }
 
   while (j <= right) {
     temp[k++] = arr[j++];
-    metrics->movements++;
+    COUNT(metrics->movements, 1);
   }
 
   for (i = left; i <= right; i++) {
     arr[i] = temp[i];
-    metrics->movements++;
+    COUNT(metrics->movements, 1);
   }
 }
 

@@ -10,7 +10,7 @@ static int compare_by_size(const void *a, const void *b) {
   const Image *x = a;
   const Image *y = b;
 
-  active_metrics->comparisons++;
+  COUNT(active_metrics->comparisons, 1);
   return (x->size > y->size) - (x->size < y->size);
 }
 

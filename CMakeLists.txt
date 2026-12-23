@@ -76,21 +76,27 @@ file(GLOB SB_CORE_SOURCES CONFIGURE_DEPENDS
   src/benchmark/*.c
   src/data/*.c
   src/metrics/*.c
-  src/output/*.c
-  src/sorting/*.c
-  src/sorting/*.cpp)
+  src/output/*.c)
 list(APPEND SB_CORE_SOURCES src/utils.c)
+file(GLOB SB_SORTING_SOURCES CONFIGURE_DEPENDS src/sorting/*.c src/sorting/*.cpp)
 
-add_library(sb_core STATIC ${SB_CORE_SOURCES})
+# The sorting sources are built twice: sb_core counts operations and
+# sb_uncounted, without the counters, is what the benchmark times.
+add_library(sb_uncounted OBJECT ${SB_SORTING_SOURCES})
+target_compile_definitions(sb_uncounted PRIVATE SB_COUNTING=0)
+add_library(sb_core STATIC ${SB_CORE_SOURCES} ${SB_SORTING_SOURCES} $<TARGET_OBJECTS:sb_uncounted>)
+target_include_directories(sb_uncounted PRIVATE include)
 target_include_directories(sb_core PUBLIC include)
 # -Wstrict-prototypes / -Wmissing-prototypes are C-only: keep them off C++.
 set(SB_CXX_WARNINGS ${SB_WARNINGS})
 list(REMOVE_ITEM SB_CXX_WARNINGS -Wstrict-prototypes -Wmissing-prototypes
   -Werror=implicit-function-declaration)
-target_compile_options(sb_core PUBLIC
-  "$<$<COMPILE_LANGUAGE:C>:${SB_WARNINGS}>"
-  "$<$<COMPILE_LANGUAGE:CXX>:${SB_CXX_WARNINGS}>"
-  ${SB_SANITIZER_FLAGS})
+foreach(target sb_uncounted sb_core)
+  target_compile_options(${target} PUBLIC
+    "$<$<COMPILE_LANGUAGE:C>:${SB_WARNINGS}>"
+    "$<$<COMPILE_LANGUAGE:CXX>:${SB_CXX_WARNINGS}>"
+    ${SB_SANITIZER_FLAGS})
+endforeach()
 target_link_options(sb_core PUBLIC ${SB_SANITIZER_FLAGS})
 target_compile_definitions(sb_core PUBLIC "COMPILATION_FLAGS=\"${SB_FLAGS_STRING}\"")
 if(NOT WIN32)

@@ -14,13 +14,13 @@ void shell_sort(Image arr[], int n, Metrics *metrics) {
     for (int i = gap; i < n; i++) {
       Image key = arr[i];
       int j = i;
-      metrics->movements++;
+      COUNT(metrics->movements, 1);
 
       while (j >= gap) {
-        metrics->comparisons++;
+        COUNT(metrics->comparisons, 1);
         if (arr[j - gap].size > key.size) {
           arr[j] = arr[j - gap];
-          metrics->movements++;
+          COUNT(metrics->movements, 1);
           j -= gap;
         } else {
           break;
@@ -28,7 +28,7 @@ void shell_sort(Image arr[], int n, Metrics *metrics) {
       }
 
       arr[j] = key;
-      metrics->movements++;
+      COUNT(metrics->movements, 1);
     }
   }
 }

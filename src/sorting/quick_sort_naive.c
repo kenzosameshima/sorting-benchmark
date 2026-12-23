@@ -3,10 +3,10 @@
 static int partition_first_pivot(Image arr[], int low, int high, Metrics *metrics) {
   Image pivot = arr[low];
   int i = low + 1;
-  metrics->movements++;
+  COUNT(metrics->movements, 1);
 
   for (int j = low + 1; j <= high; j++) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     if (arr[j].size < pivot.size) {
       if (i != j) {
         swap_images_counted(&arr[i], &arr[j], metrics);

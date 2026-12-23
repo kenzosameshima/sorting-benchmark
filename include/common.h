@@ -14,8 +14,8 @@ static inline void swap_images_counted(Image *a, Image *b, Metrics *metrics) {
   *a = *b;
   *b = temp;
 
-  metrics->swaps++;
-  metrics->movements += 3;
+  COUNT(metrics->swaps, 1);
+  COUNT(metrics->movements, 3);
 }
 
 #endif
