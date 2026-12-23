@@ -8,7 +8,7 @@
 :root {
   --bg: #ffffff; --fg: #1b1f24; --muted: #59636e; --card: #f6f8fa; --line: #d1d9e0;
   --accent: #0969da; --good: #1a7f37; --bad: #cf222e; --warn: #9a6700;
-  --faster: 37, 99, 235; --slower: 217, 70, 0; --shaded-muted: #333b44;
+  --faster: 37, 99, 235; --slower: 217, 70, 0; --shaded-muted: #333b44; --shaded-bad: #7a0010;
   color-scheme: light;
   /* Series colors, one set per theme: at least 3:1 against --bg, and at least 8 apart
      (OKLab distance x 100) for normal, protan, deutan and tritan vision. */
@@ -21,7 +21,7 @@
   :root:not([data-theme="light"]) {
     --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #30363d;
     --accent: #4493f8; --good: #3fb950; --bad: #f85149; --warn: #d29922;
-    --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6;
+    --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6; --shaded-bad: #ffd9d6;
     color-scheme: dark;
     --alg-bubble: #f9a700; --alg-selection: #15c5e7; --alg-insertion: #007859; --alg-quick: #b63815;
     --alg-quick_naive: #f9766e; --alg-merge: #1369fb; --alg-heap: #e80572; --alg-radix: #dcffcc;
@@ -32,7 +32,7 @@
 :root[data-theme="dark"] {
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #30363d;
   --accent: #4493f8; --good: #3fb950; --bad: #f85149; --warn: #d29922;
-  --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6;
+  --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6; --shaded-bad: #ffd9d6;
   color-scheme: dark;
   --alg-bubble: #f9a700; --alg-selection: #15c5e7; --alg-insertion: #007859; --alg-quick: #b63815;
   --alg-quick_naive: #f9766e; --alg-merge: #1369fb; --alg-heap: #e80572; --alg-radix: #dcffcc;
@@ -69,8 +69,9 @@ ul.checks li { padding: 6px 0; border-bottom: 1px solid var(--line); display: fl
 select, button.toggle { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 10px; }
 button.toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; padding: 3px 9px; }
-button.toggle[aria-pressed="false"] { opacity: .4; text-decoration: line-through; }
-button.toggle.option[aria-pressed="false"] { opacity: 1; text-decoration: none; color: var(--muted); }
+button.toggle[aria-pressed="false"] { color: var(--muted); text-decoration: line-through; }
+button.toggle[aria-pressed="false"] > :is(.swatch, svg) { opacity: .4; }
+button.toggle.option[aria-pressed="false"] { text-decoration: none; }
 button.toggle.option[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .pick { display: inline-flex; }
 .pick button:first-child { border-radius: 6px 0 0 6px; } .pick button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
@@ -105,6 +106,7 @@ td .range { display: block; font-size: 11px; font-weight: 400; }
 #values .range { color: var(--muted); }
 td.sig { font-weight: 700; outline: 1px solid currentColor; outline-offset: -2px; }
 td.nosig { color: var(--shaded-muted); }
+td .flag.fail { color: var(--shaded-bad); }
 tr:last-child td { border-bottom: 0; }
 .flag { margin-left: 4px; }
 details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; background: var(--card); }
