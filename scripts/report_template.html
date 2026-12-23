@@ -57,6 +57,7 @@ p, li { max-width: 78ch; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 12px; margin: 0; font-size: 13px; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); font-size: 12px; color: var(--muted); background: var(--bg); }
+.chip.long { border-radius: 8px; overflow-wrap: anywhere; }
 .chip.warn { color: var(--warn); border-color: var(--warn); }
 .chip.bad { color: var(--bad); border-color: var(--bad); }
 .chip.good { color: var(--good); border-color: var(--good); }
@@ -69,7 +70,11 @@ select, button.toggle { font: inherit; color: var(--fg); background: var(--bg); 
 .legend { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 6px 0 10px; }
 button.toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-size: 13px; padding: 3px 9px; }
 button.toggle[aria-pressed="false"] { opacity: .4; text-decoration: line-through; }
-button.toggle:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+button.toggle.option[aria-pressed="false"] { opacity: 1; text-decoration: none; color: var(--muted); }
+button.toggle.option[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pick { display: inline-flex; }
+.pick button:first-child { border-radius: 6px 0 0 6px; } .pick button:last-child { border-radius: 0 6px 6px 0; margin-left: -1px; }
+button.toggle:focus-visible, select:focus-visible, summary:focus-visible, .tablewrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .swatch { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .chartbox { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 svg.chart { display: block; width: 100%; height: auto; touch-action: pan-y; }
@@ -93,6 +98,11 @@ table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-nu
 th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
 th { color: var(--muted); font-weight: 600; background: var(--card); }
 th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); }
+caption { text-align: left; padding: 6px 8px; color: var(--muted); }
+#values { margin-top: 12px; } #values .tablewrap { margin-top: 8px; background: var(--bg); }
+#values tbody th { text-align: left; } #values tbody th:nth-child(2) { white-space: normal; overflow-wrap: anywhere; min-width: 110px; }
+td .range { display: block; font-size: 11px; font-weight: 400; }
+#values .range { color: var(--muted); }
 td.sig { font-weight: 700; outline: 1px solid currentColor; outline-offset: -2px; }
 td.nosig { color: var(--shaded-muted); }
 tr:last-child td { border-bottom: 0; }
@@ -130,10 +140,15 @@ summary { cursor: pointer; font-weight: 600; }
   </div>
   <p class="hint" id="chart-hint"></p>
   <p class="hint" id="skipped" hidden></p>
+  <details id="values">
+    <summary>Exact values as a table</summary>
+    <div class="tablewrap" id="values-table" tabindex="0" role="region" aria-label="Exact values"></div>
+  </details>
 
   <div id="cross-section">
     <h2>Run-to-run comparison</h2>
-    <div class="controls"><label>Reference run <select id="ref"></select></label></div>
+    <div class="controls"><label>Reference run <select id="ref"></select></label>
+      <button class="toggle option" type="button" id="show-ci" aria-pressed="false">Show 95% confidence intervals</button></div>
     <div id="cross"></div>
   </div>
 
@@ -141,7 +156,7 @@ summary { cursor: pointer; font-weight: 600; }
   <div class="controls">
     <label>Show <select id="qfilter"><option value="all">all cells of the selected dataset</option><option value="flagged">only flagged cells</option></select></label>
   </div>
-  <div class="tablewrap" id="quality"></div>
+  <div class="tablewrap" id="quality" tabindex="0" role="region" aria-label="Data quality"></div>
 
   <h2>How to read this</h2>
   <details open>
@@ -244,7 +259,7 @@ const metricLabel = (m) => (typeof METRICS[m].label === "function" ? METRICS[m].
 
 const state = {
   dataset: DATA.datasets[0], metric: "time_median", scale: "log", bars: true,
-  algs: new Set(DATA.algorithms), runs: new Set(DATA.runs.map((r) => r.index)), ref: 0,
+  algs: new Set(DATA.algorithms), runs: new Set(DATA.runs.map((r) => r.index)), ref: 0, ci: false,
 };
 
 /* ---------- header, runs, integrity ---------- */
@@ -282,7 +297,7 @@ function renderRuns() {
       h("h3", {}, run.name, run.invalid_rows ? h("span", { class: "chip bad", text: `${run.invalid_rows} invalid` }) : null),
       h("dl", {}, rows.map(([k, v]) => [h("dt", { text: k }), h("dd", { text: v })])),
       run.warnings.length ? h("div", { style: "margin-top:8px;display:flex;flex-wrap:wrap;gap:4px" },
-        run.warnings.map((w) => h("span", { class: "chip warn", title: w, text: w.length > 70 ? w.slice(0, 68) + "…" : w }))) : null));
+        run.warnings.map((w) => h("span", { class: "chip warn long", text: w }))) : null));
   }
 }
 function renderChecks() {
@@ -318,32 +333,45 @@ function renderControls() {
   mt.replaceChildren(...metricKeys.map((m) => h("option", { value: m, text: metricLabel(m) })));
   ds.value = state.dataset; mt.value = state.metric;
   ds.onchange = () => { state.dataset = ds.value; renderAll(); };
-  mt.onchange = () => { state.metric = mt.value; renderChart(); };
+  mt.onchange = () => { state.metric = mt.value; renderExplore(); };
   $("#scale").onchange = (e) => { state.scale = e.target.value; renderChart(); };
   $("#bars").onchange = (e) => { state.bars = e.target.value === "on"; renderChart(); };
   $("#qfilter").onchange = renderQuality;
 
-  const la = $("#legend-alg"), lr = $("#legend-run");
-  la.replaceChildren(...DATA.algorithms.map((alg) => toggle(
-    h("span", { class: "swatch", style: `background:${colorOf(alg)}` }), alg, state.algs, alg)));
-  lr.replaceChildren();
-  if (DATA.runs.length > 1) {
-    lr.append(...DATA.runs.map((run) => toggle(runGlyph(run.index), run.name, state.runs, run.index)));
-  }
+  renderFilter($("#legend-alg"), state.algs, DATA.algorithms.map((alg) => (
+    { key: alg, label: alg, glyph: h("span", { class: "swatch", style: `background:${colorOf(alg)}` }) })));
+  renderFilter($("#legend-run"), state.runs, DATA.runs.map((run) => ({ key: run.index, label: run.name, glyph: runGlyph(run.index) })));
   const ref = $("#ref");
   ref.replaceChildren(...DATA.runs.map((r) => h("option", { value: r.index, text: r.name })));
   ref.value = String(state.ref);
   ref.onchange = () => { state.ref = Number(ref.value); renderCross(); };
+  $("#show-ci").onclick = () => {
+    state.ci = !state.ci;
+    $("#show-ci").setAttribute("aria-pressed", String(state.ci));
+    renderCross();
+  };
   $("#cross-section").hidden = DATA.runs.length < 2;
 }
-function toggle(glyph, label, set, key) {
-  const btn = h("button", { class: "toggle", type: "button", "aria-pressed": "true" }, glyph, label);
-  btn.addEventListener("click", () => {
-    if (set.has(key)) { if (set.size > 1) set.delete(key); } else set.add(key);
-    btn.setAttribute("aria-pressed", set.has(key) ? "true" : "false");
-    renderExplore(); renderQuality();
-  });
-  return btn;
+// One show/hide button and one "only" button per item, plus "All". At least one item stays visible.
+function renderFilter(root, set, items) {
+  root.replaceChildren();
+  if (items.length < 2) return;
+  const buttons = [];
+  const update = () => { for (const [btn, pressed] of buttons) btn.setAttribute("aria-pressed", String(pressed())); };
+  const button = (attrs, pressed, change, ...content) => {
+    const btn = h("button", { type: "button", ...attrs, onclick: () => { change(); update(); renderExplore(); renderQuality(); } }, content);
+    buttons.push([btn, pressed]);
+    return btn;
+  };
+  const showAll = () => items.forEach((item) => set.add(item.key));
+  root.append(button({ class: "toggle option" }, () => set.size === items.length, showAll, "All"));
+  for (const { key, label, glyph } of items) {
+    const isOnly = () => set.size === 1 && set.has(key);
+    root.append(h("span", { class: "pick" },
+      button({ class: "toggle" }, () => set.has(key), () => { if (!set.has(key)) set.add(key); else if (set.size > 1) set.delete(key); }, glyph, label),
+      button({ class: "toggle option", "aria-label": `only ${label}` }, isOnly, () => { if (isOnly()) showAll(); else { set.clear(); set.add(key); } }, "only")));
+  }
+  update();
 }
 function runGlyph(index) {
   const svgNode = s("svg", { width: 34, height: 12, viewBox: "0 0 34 12" },
@@ -407,7 +435,7 @@ function renderChart() {
   const log = state.scale === "log";
   const showBars = state.bars && metric.bars;
   $("#chart-hint").textContent = (metric.bars ? `Bars: ${state.bars ? metric.bars : "hidden"}. ` : "") +
-    (log ? "Points with a value of 0 cannot be drawn on a log axis. " : "") + "Hover or tap the chart for exact values." +
+    (log ? "Points with a value of 0 cannot be drawn on a log axis. " : "") + "Hover or tap the chart for exact values, or open the table below." +
     (series.length < allSeries.length ? " Library functions do not expose this counter, so they are not plotted." : "");
   svg.setAttribute("aria-label", `${metricLabel(state.metric)} by input size, dataset ${state.dataset}`);
   if (!series.length) { svg.append(s("text", { x: width / 2, y: height / 2, "text-anchor": "middle" }, allSeries.length ? "Not observable for library functions" : "No data for this selection")); chartGeometry = null; return; }
@@ -562,6 +590,29 @@ function renderSkipped() {
     "; a cell that failed validation has no value either.");
 }
 
+/* ---------- chart values as a table ---------- */
+function renderValues() {
+  const metric = METRICS[state.metric], manyRuns = DATA.runs.length > 1, series = collectSeries();
+  const cellOf = (sr, size) => {
+    const p = sr.pts.find((q) => q.size === size);
+    if (!p) return h("td", { text: "not measured" });
+    if (p.v === null) return h("td", { text: "not observable" });
+    const hasRange = p.lo !== null && p.lo !== undefined;
+    return h("td", {}, metric.fmt(p.v), hasRange ? h("span", { class: "range", text: `${metric.fmt(p.lo)} – ${metric.fmt(p.hi)}` }) : null);
+  };
+  const rows = DATA.algorithms.flatMap((alg) => series.filter((sr) => sr.alg === alg)).map((sr) => h("tr", {},
+    h("th", { scope: "row", text: sr.alg }),
+    manyRuns ? h("th", { scope: "row", text: sr.run.name }) : null,
+    DATA.sizes.map((size) => cellOf(sr, size))));
+  $("#values-table").replaceChildren(rows.length
+    ? h("table", {},
+      h("caption", { text: `${metricLabel(state.metric)}, dataset ${state.dataset}${metric.bars ? `. Second line: ${metric.bars}` : ""}` }),
+      h("thead", {}, h("tr", {}, h("th", { scope: "col", text: "algorithm" }), manyRuns ? h("th", { scope: "col", text: "run", style: "text-align:left" }) : null,
+        DATA.sizes.map((size) => h("th", { scope: "col", text: `n = ${fmtSize(size)}` })))),
+      h("tbody", {}, rows))
+    : h("div", { class: "empty", text: "No data for this selection." }));
+}
+
 /* ---------- run-to-run comparison ---------- */
 function renderCross() {
   const root = $("#cross");
@@ -588,11 +639,11 @@ function renderCross() {
           style: `${border}background:rgba(${rgb},${(magnitude * 0.55).toFixed(2)})`,
           title: `${alg} · ${ds} · n=${size}: ${nice3(c.ratio)}×${ci}${c.significant ? " — significant" : " — not distinguishable from 1×"}` +
             (c.counters_equal === false ? " — COUNTERS DIFFER" : ""),
-        }, fmtRatio(c.ratio), c.counters_equal === false ? h("span", { class: "flag fail", text: "✗" }) : null);
+        }, fmtRatio(c.ratio), state.ci ? h("span", { class: "range", text: c.lo !== null ? `${nice3(c.lo)}–${nice3(c.hi)}` : "no CI" }) : null, c.counters_equal === false ? h("span", { class: "flag fail", text: "✗" }) : null);
       }))));
     root.append(
       h("h3", {}, `${other.name} ÷ ${DATA.runs[ref].name}`),
-      h("div", { class: "tablewrap" }, h("table", {}, h("thead", {}, head1, head2), h("tbody", {}, body))),
+      h("div", { class: "tablewrap", tabindex: 0, role: "region", "aria-label": `${other.name} ÷ ${DATA.runs[ref].name}` }, h("table", {}, h("thead", {}, head1, head2), h("tbody", {}, body))),
       h("p", { class: "hint", text: "Ratio of median times (values below 1× mean the run named first is faster). Bold with outline: the bootstrap 95% CI excludes 1×. Muted: not distinguishable from noise. Shading saturates at 2× / 0.5×. ✗: operation counters differ between the runs." }));
   }
 }
@@ -635,7 +686,7 @@ function renderQuality() {
 }
 
 /* ---------- boot ---------- */
-function renderExplore() { renderChart(); renderSkipped(); }
+function renderExplore() { renderChart(); renderSkipped(); renderValues(); }
 function renderAll() { renderExplore(); renderCross(); renderQuality(); }
 renderHeader(); renderRuns(); renderChecks(); renderControls(); renderAll();
 if (typeof ResizeObserver !== "undefined") {
