@@ -64,10 +64,17 @@ Profiles: `smoke` (CI), `quick` (sizes 100..10000, 15 reps), `academic`
 `--repetitions`, `--dataset`, `--cc clang`, ...). Results go to `runs/<label>/`:
 
 - `results/results.csv`, `results/summary.csv`: the benchmark output
-- `run_info.json`: CPU, OS/kernel, WSL flag, compiler (banner and target), CMake
+- `run_info.json`: CPU, OS/kernel, WSL flag, C and C++ compilers (banner and target), CMake
   configuration, power plan/governor, git commit and dirty flag, command line,
   pinned CPU and priority
 - `run.log`, and `report.html` when `--report` is given
+
+`--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
+`--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
+`/usr/bin/clang` gives `/usr/bin/clang++`. For a C compiler with any other name CMake
+chooses. The script warns when one is GCC and the other Clang, because the C++ baselines
+are then not comparable with the C algorithms. Changing a compiler reconfigures the
+build directory from scratch.
 
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
 one CPU and raises its priority (`--pin none` / `--no-priority` disable this). On a
@@ -124,7 +131,7 @@ Known limitations of the time measurements (also stated in the report):
 - `python-3.8`: runs the tests of the Python scripts on the oldest supported version
 - `build-test`: Ubuntu (gcc, clang, both with `SB_STRICT`, and gcc with ASan+UBSan),
   Windows (MSYS2 UCRT64 gcc) and macOS (Apple clang with `SB_STRICT`, Apple Silicon):
-  build with `-Werror`, then `ctest`
+  build with `-Werror` and the matching C++ compiler, then `ctest`
 - `benchmark`: `run_suite.py` on Ubuntu (gcc), Windows (gcc) and macOS (clang) with
   the same seed
 - `compare`: builds the cross-platform report, publishes it as an artifact and in the

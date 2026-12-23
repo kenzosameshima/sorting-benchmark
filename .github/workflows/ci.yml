@@ -104,14 +104,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "" }
-          - { name: linux-clang, os: ubuntu-latest, cc: clang, shell: bash, cmake_args: "" }
-          - { name: linux-gcc-strict, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "-DSB_STRICT=ON" }
-          - { name: linux-clang-strict, os: ubuntu-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
-          - { name: linux-gcc-asan-ubsan, os: ubuntu-latest, cc: gcc, shell: bash, cmake_args: "-DSB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
-          - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}", cmake_args: "" }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "" }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "" }
+          - { name: linux-gcc-strict, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: linux-clang-strict, os: ubuntu-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: linux-gcc-asan-ubsan, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash, cmake_args: "-DSB_SANITIZE=ON -DCMAKE_BUILD_TYPE=Debug" }
+          - { name: windows-gcc, os: windows-latest, cc: gcc, cxx: g++, shell: "msys2 {0}", cmake_args: "" }
           # Strict is a superset of the default warnings, so one macOS job covers both.
-          - { name: macos-clang-strict, os: macos-latest, cc: clang, shell: bash, cmake_args: "-DSB_STRICT=ON" }
+          - { name: macos-clang-strict, os: macos-latest, cc: clang, cxx: clang++, shell: bash, cmake_args: "-DSB_STRICT=ON" }
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -139,7 +139,7 @@ jobs:
         run: brew install ninja
 
       - name: Configure
-        run: cmake -S . -B build/ci -G Ninja -DCMAKE_C_COMPILER=${{ matrix.cc }} ${{ matrix.cmake_args }}
+        run: cmake -S . -B build/ci -G Ninja -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }} ${{ matrix.cmake_args }}
 
       - name: Build
         run: cmake --build build/ci
@@ -160,9 +160,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, shell: bash }
-          - { name: windows-gcc, os: windows-latest, cc: gcc, shell: "msys2 {0}" }
-          - { name: macos-clang, os: macos-latest, cc: clang, shell: bash }
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++, shell: bash }
+          - { name: windows-gcc, os: windows-latest, cc: gcc, cxx: g++, shell: "msys2 {0}" }
+          - { name: macos-clang, os: macos-latest, cc: clang, cxx: clang++, shell: bash }
     defaults:
       run:
         shell: ${{ matrix.shell }}
@@ -201,6 +201,7 @@ jobs:
           --profile ${{ github.event.inputs.profile || 'smoke' }}
           --label ${{ matrix.name }}
           --cc ${{ matrix.cc }}
+          --cxx ${{ matrix.cxx }}
           --pin none
 
       - name: Upload run
