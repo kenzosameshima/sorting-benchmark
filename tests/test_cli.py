@@ -177,17 +177,24 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assert_rejected(["--sizes", "50,50"], "--sizes: '50,50'", "50 is repeated")
         self.assert_rejected(["--sizes", "10,20,010"], "--sizes: '10,20,010'", "10 is repeated")
 
+    # 241 characters of path text for a directory named "dumps": with "/random_10.csv" it
+    # fills the 256-byte buffer, with "/reversed_10.csv" it does not fit.
+    LONG_DUMP_DIRECTORY = "./" * 118 + "dumps"
+
     def test_dataset_dump_path_that_does_not_fit_exits_nonzero(self):
-        # "./" makes the path text long while the real path stays short enough for Windows.
-        # With "/random_10.csv" it fills the 256-byte buffer; "/reversed_10.csv" does not fit.
-        directory = "./" * 118 + "dumps"
+        result = self.run_benchmark(
+            "--sizes", "10", "--dataset", "reversed", "--dump-dataset", self.LONG_DUMP_DIRECTORY
+        )
 
-        fits = self.run_benchmark("--sizes", "10", "--dataset", "random", "--dump-dataset", directory)
-        too_long = self.run_benchmark("--sizes", "10", "--dataset", "reversed", "--dump-dataset", directory)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"too long: {self.LONG_DUMP_DIRECTORY}", result.stderr)
+        self.assertFalse((self.tmp / "dumps").exists())
 
-        self.assertEqual(fits.returncode, 0, fits.stderr)
-        self.assertEqual(too_long.returncode, 1)
-        self.assertIn(f"too long: {directory}", too_long.stderr)
+    @unittest.skipIf(os.name == "nt", "Windows applies MAX_PATH before it collapses './'")
+    def test_longest_dataset_dump_path_is_written(self):
+        result = self.run_benchmark("--sizes", "10", "--dataset", "random", "--dump-dataset", self.LONG_DUMP_DIRECTORY)
+
+        self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([path.name for path in (self.tmp / "dumps").iterdir()], ["random_10.csv"])
 
     @unittest.skipUnless(os.path.exists("/dev/full"), "/dev/full is not available")
