@@ -40,25 +40,28 @@ static int is_stable_for_equal_sizes(const Image images[], int count) {
 static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   Metrics metrics;
   Image *images = NULL;
+  Image *original = NULL;
   Image *temp = NULL;
   int ok;
 
   if (test_case->count > 0) {
     images = malloc((size_t)test_case->count * sizeof(Image));
+    original = malloc((size_t)test_case->count * sizeof(Image));
     temp = malloc((size_t)test_case->count * sizeof(Image));
-    if (!images || !temp) {
+    if (!images || !original || !temp) {
       fprintf(stderr, "Failed to allocate test case.\n");
       free(images);
+      free(original);
       free(temp);
       return 0;
     }
 
     fill_images(images, test_case->values, test_case->count);
+    memcpy(original, images, (size_t)test_case->count * sizeof(Image));
   }
 
   sorter->sort(images, test_case->count, temp, &metrics);
-  ok = is_sorted_by_size(images, test_case->count) &&
-       has_valid_id_permutation(images, test_case->count);
+  ok = validate_sorted_images(original, images, test_case->count);
 
   if (sorter->is_stable && ok) {
     ok = is_stable_for_equal_sizes(images, test_case->count);
@@ -69,6 +72,7 @@ static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   }
 
   free(images);
+  free(original);
   free(temp);
   return ok;
 }
@@ -78,14 +82,16 @@ static int run_random_case(const SortAlgorithm *sorter) {
   Rng rng;
   const int count = 128;
   Image images[128];
+  Image original[128];
   Image temp[128];
   int ok;
 
   rng_seed(&rng, 12345U);
   generate_random_images(images, count, &rng);
+  memcpy(original, images, sizeof(images));
 
   sorter->sort(images, count, temp, &metrics);
-  ok = is_sorted_by_size(images, count) && has_valid_id_permutation(images, count);
+  ok = validate_sorted_images(original, images, count);
 
   if (!ok) {
     fprintf(stderr, "Failure: %s in 'random'.\n", sorter->name);
@@ -102,6 +108,34 @@ static int test_validation_rejects_duplicate_ids(void) {
   };
 
   return !has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])));
+}
+
+static int test_validation_checks_keys(void) {
+  /* Ids out of index order, as in the shuffled datasets. */
+  static const Image original[] = {
+    {2, 30},
+    {0, 10},
+    {1, 20},
+  };
+  static const Image correct[] = {
+    {0, 10},
+    {1, 20},
+    {2, 30},
+  };
+  static const Image changed_key[] = {
+    {0, 10},
+    {1, 25},
+    {2, 30},
+  };
+  static const Image swapped_ids[] = {
+    {1, 10},
+    {0, 20},
+    {2, 30},
+  };
+
+  return validate_sorted_images(original, correct, 3) &&
+         !validate_sorted_images(original, changed_key, 3) &&
+         !validate_sorted_images(original, swapped_ids, 3);
 }
 
 static int test_dataset_generation(void) {
@@ -464,17 +498,20 @@ static int measure_counters(const char *algorithm, DatasetType dataset, int size
   const SortAlgorithm *sorter = find_sort_algorithm(algorithm);
   Rng rng;
   Image *images = malloc((size_t)size * sizeof(Image));
+  Image *original = malloc((size_t)size * sizeof(Image));
   Image *temp = malloc((size_t)size * sizeof(Image));
   int ok = 0;
 
-  if (sorter && images && temp) {
+  if (sorter && images && original && temp) {
     rng_seed(&rng, GOLDEN_SEED);
     generate_images(images, size, &rng, dataset);
+    memcpy(original, images, (size_t)size * sizeof(Image));
     sorter->sort(images, size, temp, metrics);
-    ok = validate_sorted_images(images, size);
+    ok = validate_sorted_images(original, images, size);
   }
 
   free(images);
+  free(original);
   free(temp);
   return ok;
 }
@@ -483,7 +520,7 @@ static int check_golden_entry(const GoldenCounters *golden) {
   Metrics metrics;
 
   if (!measure_counters(golden->algorithm, golden->dataset, golden->size, &metrics)) {
-    fprintf(stderr, "Golden failure: %s/%s n=%d is missing, out of memory or not sorted.\n",
+    fprintf(stderr, "Golden failure: %s/%s n=%d is missing, out of memory or invalid.\n",
             golden->algorithm, dataset_type_name(golden->dataset), golden->size);
     return 0;
   }
@@ -632,6 +669,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_validation_rejects_duplicate_ids()) {
     fprintf(stderr, "Failure: validation accepted duplicate ids.\n");
+    failures++;
+  }
+
+  if (!test_validation_checks_keys()) {
+    fprintf(stderr, "Failure: validation accepted altered keys.\n");
     failures++;
   }
 
