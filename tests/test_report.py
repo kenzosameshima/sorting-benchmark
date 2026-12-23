@@ -382,6 +382,24 @@ class ReportTests(unittest.TestCase):
         self.assertIn(r"\[a\](b)", table[4])
         self.assertNotIn("evil`", markdown.replace(r"evil\`", ""))
 
+    def test_payload_describes_skipped_cells_and_library_baselines(self) -> None:
+        def row(algorithm: str, dataset: str, size: int, rep: int, status: str) -> dict:
+            cell = {"algorithm": algorithm, "dataset_type": dataset, "size": size, "rep": rep}
+            return {**make_rows()[0], **cell, "status": status}
+
+        rows = make_rows()
+        rows += [row("insertion", "zipf", 9000, rep, "SKIPPED") for rep in (1, 2, 3)]
+        rows += [row("quick", "random", 100, 7, "SKIPPED")]  # the cell also has OK rows
+        rows += [row(name, "random", 100, 1, "OK") for name in ("std_sort", "qsort")]
+        payload = self.payload(write_run(self.tmp / "a", rows, "a"))
+        run = payload["runs"][0]
+        self.assertEqual(run["skipped_cells"], {"insertion|zipf|9000": 3})
+        self.assertEqual(run["library_baselines"], ["qsort", "std_sort"])
+        self.assertEqual(run["measured_rows"], 14)
+        self.assertEqual(payload["algorithms"], ["bubble", "insertion", "quick", "qsort", "std_sort"])
+        self.assertEqual(payload["datasets"], ["random", "zipf"])
+        self.assertEqual(payload["sizes"], [100, 9000])
+
 
 if __name__ == "__main__":
     unittest.main()
