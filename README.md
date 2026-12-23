@@ -217,7 +217,7 @@ The benchmark generates:
 
 Detailed CSV header:
 
-- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements
+- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline
 
 Summary CSV header:
 
