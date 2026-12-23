@@ -34,12 +34,20 @@ SCHEMA_VERSION = 1
 OS_DISPLAY = {"windows": "Windows", "linux": "Linux", "wsl": "WSL", "macos": "macOS"}
 
 # Same seed and sizes across platforms => counters must match exactly.
+# Repetitions are per process. The report needs at least 3 processes to tell a time difference from noise.
 PROFILES: dict[str, dict[str, Any]] = {
-    "smoke": {"sizes": "100,1000", "repetitions": 5, "dataset": "all", "skip_quadratic_after": 10000},
-    "quick": {"sizes": "100,1000,10000", "repetitions": 15, "dataset": "all", "skip_quadratic_after": 10000},
+    "smoke": {"sizes": "100,1000", "processes": 1, "repetitions": 5, "dataset": "all", "skip_quadratic_after": 10000},
+    "quick": {
+        "sizes": "100,1000,10000",
+        "processes": 5,
+        "repetitions": 5,
+        "dataset": "all",
+        "skip_quadratic_after": 10000,
+    },
     "academic": {
         "sizes": "100,1000,10000,100000",
-        "repetitions": 30,
+        "processes": 5,
+        "repetitions": 10,
         "dataset": "all",
         "skip_quadratic_after": 10000,
     },
@@ -421,7 +429,8 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--profile", choices=sorted(PROFILES), default="quick")
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--repetitions", type=int)
+    p.add_argument("--processes", type=int, help="how many times to start the benchmark (default: 5; smoke: 1)")
+    p.add_argument("--repetitions", type=int, help="repetitions in each process")
     p.add_argument("--sizes", help="comma-separated sizes (overrides profile)")
     p.add_argument("--dataset", help="dataset type, as in benchmark --dataset")
     p.add_argument("--skip-quadratic-after", type=int, dest="skip_quadratic_after")
@@ -440,19 +449,41 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+RESULT_FILES = ("results/results.csv", "results/summary.csv")
+
+
+def process_dirs(run_dir: Path) -> list[Path]:
+    """Directories in run_dir where the benchmark ran: run_dir itself and process-N."""
+    return [run_dir, *(p for p in run_dir.glob("process-*") if p.name[8:].isdigit() and p.is_dir())]
+
+
 def holds_data(run_dir: Path) -> bool:
     """Whether run_dir holds anything worth keeping: a result row, or a file this script does not write.
 
     A run that failed at once leaves only a log, run_info.json and at most a header in the CSV files.
     """
-    written = {"run.log", "run_info.json", "report.html", "results", "results/results.csv", "results/summary.csv"}
-    if any(path.relative_to(run_dir).as_posix() not in written for path in run_dir.rglob("*")):
+    written = {run_dir / name for name in ("run.log", "run_info.json", "report.html")}
+    for directory in process_dirs(run_dir):
+        written |= {directory, directory / "results", *(directory / name for name in RESULT_FILES)}
+    if any(path not in written for path in run_dir.rglob("*")):
         return True
-    results = run_dir / "results" / "results.csv"
-    if not results.exists():
-        return False
-    with results.open(encoding="utf-8", errors="replace") as handle:
-        return sum(1 for _ in handle) > 1
+    for results in (directory / "results" / "results.csv" for directory in process_dirs(run_dir)):
+        if results.exists():
+            with results.open(encoding="utf-8", errors="replace") as handle:
+                if sum(1 for _ in handle) > 1:
+                    return True
+    return False
+
+
+def remove_results(run_dir: Path) -> None:
+    """Remove the results of an earlier run, which may have had more processes. Other files are kept."""
+    for directory in process_dirs(run_dir):
+        for name in RESULT_FILES:
+            if (directory / name).exists():
+                (directory / name).unlink()
+        for empty in (directory / "results", directory):
+            if empty != run_dir and empty.is_dir() and not any(empty.iterdir()):
+                empty.rmdir()
 
 
 def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
@@ -484,10 +515,14 @@ def main() -> int:
         return 2
 
     profile = dict(PROFILES[args.profile])
-    for key in ("repetitions", "sizes", "dataset", "skip_quadratic_after"):
+    for key in ("processes", "repetitions", "sizes", "dataset", "skip_quadratic_after"):
         value = getattr(args, key)
         if value is not None:
             profile[key] = value
+
+    if profile["processes"] < 1:
+        print("[run_suite] --processes must be at least 1", file=sys.stderr)
+        return 2
 
     build_dir = args.build_dir or PROJECT_ROOT / "build" / f"suite-{os_tag()}-{Path(args.cc or 'cc').stem}"
     # Absolute, because the benchmark runs with the run directory as its working directory.
@@ -523,6 +558,7 @@ def main() -> int:
     if not run_dir_is_usable(run_dir, args.force):
         return 2
     run_dir.mkdir(parents=True, exist_ok=True)
+    remove_results(run_dir)
 
     bench_args = [
         "--seed",
@@ -544,6 +580,7 @@ def main() -> int:
         "started_at": started.isoformat(timespec="seconds"),
         "profile": args.profile,
         "benchmark_args": bench_args,
+        "processes": profile["processes"],
         "cmake": {
             "build_type": cmake_cache_value(build_dir, "CMAKE_BUILD_TYPE"),
             "generator": cmake_cache_value(build_dir, "CMAKE_GENERATOR"),
@@ -599,14 +636,23 @@ def main() -> int:
             log("could not set process affinity; continuing unpinned")
             info["pinning"]["cpu"] = None
         with (run_dir / "run.log").open("w", encoding="utf-8", newline="\n") as log_file:
-            proc = subprocess.Popen(
-                command, cwd=run_dir, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **popen_kwargs
-            )
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                sys.stdout.write(line)
-                log_file.write(line)
-            exit_code = proc.wait()
+            exit_code = 0
+            for number in range(1, profile["processes"] + 1):
+                cwd = run_dir
+                if profile["processes"] > 1:
+                    cwd = run_dir / f"process-{number}"
+                    cwd.mkdir(exist_ok=True)
+                    log(f"process {number} of {profile['processes']}")
+                proc = subprocess.Popen(
+                    command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **popen_kwargs
+                )
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    sys.stdout.write(line)
+                    log_file.write(line)
+                exit_code = proc.wait()
+                if exit_code != 0:
+                    break
     finally:
         if affinity is not None:
             affinity.__exit__()

@@ -3,12 +3,13 @@
     python scripts/build_report.py runs/windows-... runs/wsl-...  -o report.html
     python scripts/build_report.py results/results.csv                # bare CSV also works
 
-Each input is a run directory produced by scripts/run_suite.py (results/results.csv,
-results/summary.csv, run_info.json), a results/ directory, or a results.csv file.
+Each input is a run directory produced by scripts/run_suite.py (run_info.json and
+results/results.csv, or process-N/results/results.csv for each of several processes),
+a results/ directory, or a results.csv file.
 
-Statistics are recomputed from the per-repetition results.csv (sample standard
-deviation, t-based 95% CI of the mean, bootstrap CI for ratios of medians), not
-taken from summary.csv, whose stddev is a population estimate.
+Statistics are recomputed from the per-repetition results.csv, not taken from
+summary.csv, whose stddev is a population estimate. Intervals of a run with at least
+three processes come from the variation between processes.
 
 Only the Python standard library is required. The HTML has no external assets.
 """
@@ -96,7 +97,7 @@ INFO_FIELDS: dict[str, tuple[Any, tuple[str, ...]]] = {
     ),
     "a number": (
         (int, float),
-        ("duration_seconds", "exit_code", "system.logical_cpus", "system.memory_bytes", "pinning.cpu"),
+        ("duration_seconds", "exit_code", "system.logical_cpus", "system.memory_bytes", "pinning.cpu", "processes"),
     ),
     "true or false": (bool, ("system.is_wsl", "git.dirty")),
 }
@@ -104,8 +105,12 @@ BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
 FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
 MIN_REPS_WARN = 10
+MIN_PROCESSES = 3  # per run, to estimate how much processes differ
+MIN_EFFECT = 0.05  # smaller time differences between runs are never called a difference
+SPEED_WARN = 0.10  # speed range between the processes of a run above which a machine change is flagged
 # The benchmark writes times with nine decimals. Values outside this range are corrupt and could overflow a ratio.
 MIN_SECONDS, MAX_SECONDS = 1e-9, 1e9
+COUNTERS = ("comparisons", "swaps", "movements")
 MAX_EXAMPLES = 5  # differences spelled out per counter check
 
 
@@ -159,19 +164,33 @@ def describe(values: list[float]) -> dict[str, float | int | None]:
     }
 
 
-def bootstrap_ratio_ci(a: list[float], b: list[float], rng: random.Random) -> tuple[float, float] | None:
-    """95% CI of median(a)/median(b) for independent samples."""
-    if len(a) < 5 or len(b) < 5:
+def geometric_mean_ci(values: list[float]) -> tuple[float, float, float] | None:
+    """(geometric mean, low, high) of one positive value per process: a 95% t interval on the logarithms."""
+    if len(values) < MIN_PROCESSES:
         return None
-    ratios = []
-    for _ in range(BOOTSTRAP_ROUNDS):
-        ma = statistics.median(rng.choices(a, k=len(a)))
-        mb = statistics.median(rng.choices(b, k=len(b)))
-        if mb <= 0:
-            return None  # a zero median (timer too coarse for this cell) makes the ratio unbounded
-        ratios.append(ma / mb)
-    ratios.sort()
-    return percentile(ratios, 0.025), percentile(ratios, 0.975)
+    logs = [math.log(value) for value in values]
+    center = statistics.fmean(logs)
+    half = t_critical(len(logs) - 1) * statistics.stdev(logs) / math.sqrt(len(logs))
+    return math.exp(center), math.exp(center - half), math.exp(center + half)
+
+
+def ratio_ci(a: list[float], b: list[float]) -> tuple[float, float] | None:
+    """95% interval of b/a from one median per process: Welch's t on the logarithms.
+
+    Repetitions of one process share its memory layout and machine state, so they say nothing about
+    how much another process would differ. Only the variation between processes measures that.
+    """
+    if min(len(a), len(b)) < MIN_PROCESSES:
+        return None
+    logs_a, logs_b = [math.log(v) for v in a], [math.log(v) for v in b]
+    center = statistics.fmean(logs_b) - statistics.fmean(logs_a)
+    error_a, error_b = statistics.variance(logs_a) / len(a), statistics.variance(logs_b) / len(b)
+    error = error_a + error_b
+    if error == 0:
+        return math.exp(center), math.exp(center)
+    freedom = error**2 / (error_a**2 / (len(a) - 1) + error_b**2 / (len(b) - 1))
+    half = t_critical(math.floor(freedom + 1e-9)) * math.sqrt(error)
+    return math.exp(center - half), math.exp(center + half)
 
 
 def bootstrap_paired_ci(ratios: list[float], rng: random.Random) -> tuple[float, float] | None:
@@ -185,8 +204,14 @@ def bootstrap_paired_ci(ratios: list[float], rng: random.Random) -> tuple[float,
 # ---------------------------------------------------------------------------
 # loading
 # ---------------------------------------------------------------------------
-def find_run_files(path: Path) -> tuple[Path, Path | None]:
-    """Return (results.csv, run_info.json or None) for a run directory or CSV path."""
+def find_run_files(path: Path) -> tuple[list[Path], Path | None]:
+    """Return (one results.csv per process, run_info.json or None) for a run directory or CSV path."""
+    processes = [p for p in path.glob("process-*/results/results.csv") if p.parts[-3][8:].isdigit()]
+    if processes:
+        if (path / "results" / "results.csv").exists():
+            raise SystemExit(f"error: {path} holds both results/ and process-N/ results: remove the outdated ones")
+        info = path / "run_info.json"
+        return sorted(processes, key=lambda p: int(p.parts[-3][8:])), info if info.exists() else None
     if path.is_file():
         results = path
         base = path.parent.parent if path.parent.name == "results" else path.parent
@@ -199,7 +224,7 @@ def find_run_files(path: Path) -> tuple[Path, Path | None]:
     if not results.exists():
         raise SystemExit(f"error: no results.csv found for {path}")
     info = next((c for c in (base / "run_info.json", results.parent / "run_info.json") if c.exists()), None)
-    return results, info
+    return [results], info
 
 
 def load_info(path: Path) -> dict[str, Any]:
@@ -281,26 +306,30 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
 
 
 def load_run(path: Path) -> dict[str, Any]:
-    results_path, info_path = find_run_files(path)
+    results_paths, info_path = find_run_files(path)
     info = load_info(info_path) if info_path else {}
 
-    rows: dict[tuple[str, str, int], dict[int, dict[str, Any]]] = {}
+    # cell -> process -> repetition -> measurements
+    rows: dict[tuple[str, str, int], dict[int, dict[int, dict[str, Any]]]] = {}
     skipped: dict[tuple[str, str, int], int] = {}
     invalid: dict[tuple[str, str, int], int] = {}
     meta = {"seed": None, "compiler": None, "flags": None}
     library_baselines: set[str] = set()
-    seen: set[tuple[str, str, int, int]] = set()
-    for line, record in read_rows(results_path):
+    timed_counters = False
+    seen: set[tuple[str, str, int, int, int]] = set()
+    records = ((i, p, line, record) for i, p in enumerate(results_paths) for line, record in read_rows(p))
+    for process, results_path, line, record in records:
         key = (record["algorithm"], record["dataset_type"], record["size"])
-        if (*key, record["rep"]) in seen:
+        if (*key, process, record["rep"]) in seen:
             raise SystemExit(f"error: {results_path}:{line}: duplicate row for {cell_id(*key)} rep {record['rep']}")
-        seen.add((*key, record["rep"]))
+        seen.add((*key, process, record["rep"]))
         meta = {name: value or record[name] for name, value in meta.items()}
         flag = record.get("library_baseline")
         if flag == "1" or (flag is None and record["algorithm"] in LEGACY_LIBRARY_BASELINES):
             library_baselines.add(record["algorithm"])
         if record["status"] == "OK":
-            rows.setdefault(key, {})[record["rep"]] = {
+            timed_counters |= record.get("time_includes_counters") != "0"  # earlier versions lack the column
+            rows.setdefault(key, {}).setdefault(process, {})[record["rep"]] = {
                 name: record[name] for name in ("time", "comparisons", "swaps", "movements")
             }
         elif record["status"] == "INVALID":
@@ -318,6 +347,8 @@ def load_run(path: Path) -> dict[str, Any]:
         "info": info,
         "meta": meta,
         "rows": rows,
+        "processes": len(results_paths),
+        "timed_counters": timed_counters,
         "skipped": skipped,
         "invalid": invalid,
         "library_baselines": library_baselines,
@@ -335,32 +366,75 @@ def sort_key(item: str, order: list[str]) -> tuple[int, str]:
     return (order.index(item) if item in order else len(order), item)
 
 
+def common_reps(run: dict[str, Any], key: tuple[str, str, int]) -> set[int]:
+    """Repetitions of a cell that every process of the run measured."""
+    processes = run["rows"].get(key, {})
+    return set.intersection(*map(set, processes.values())) if len(processes) == run["processes"] else set()
+
+
+def counter_divergence(run: dict[str, Any]) -> list[str]:
+    """Repetitions whose counters differ between processes of one run, which sorted the same input."""
+    found = []
+    for key, processes in sorted(run["rows"].items()):
+        if key[0] in run["library_baselines"]:
+            continue
+        for rep in sorted(common_reps(run, key)):
+            counters = {tuple(reps[rep][c] for c in COUNTERS) for reps in processes.values()}
+            if len(counters) > 1:
+                found.append(f"{cell_id(*key)} rep {rep}: " + " vs ".join(map(str, sorted(counters))))
+    return found
+
+
+def speed_range(cells: dict[str, dict[str, Any]], process_count: int) -> float:
+    """How much slower the slowest process of a run was than its fastest, over all cells."""
+    speeds: list[list[float]] = [[] for _ in range(process_count)]
+    for cell in cells.values():
+        medians = list(cell["_medians"].values())
+        if len(medians) == process_count and min(medians) > 0:
+            typical = statistics.median(medians)
+            for process, median in cell["_medians"].items():
+                speeds[process].append(median / typical)
+    if process_count < 2 or not speeds[0]:
+        return 0.0
+    overall = [statistics.median(speed) for speed in speeds]
+    return max(overall) / min(overall) - 1
+
+
 def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dict[str, dict[str, Any]]:
     cells: dict[str, dict[str, Any]] = {}
-    for (algorithm, dataset, size), reps in run["rows"].items():
-        ordered_reps = sorted(reps)
-        times = [reps[r]["time"] for r in ordered_reps]
-        stats = describe(times)
-        first_ratio = None
-        if len(times) >= 3:
-            rest = statistics.median(times[1:])
-            first_ratio = times[0] / rest if rest > 0 else None
-        counters = {name: [reps[r][name] for r in ordered_reps] for name in ("comparisons", "swaps", "movements")}
+    for (algorithm, dataset, size), processes in run["rows"].items():
         key = (algorithm, dataset, size)
+        measured = [reps[r] for reps in processes.values() for r in sorted(reps)]
+        stats = describe([m["time"] for m in measured])
+        if len(processes) >= MIN_PROCESSES:
+            means = describe([statistics.fmean(m["time"] for m in reps.values()) for reps in processes.values()])
+            stats["ci95"] = means["ci95"]
+        first_ratios = []
+        for reps in processes.values():
+            first, *others = (reps[r]["time"] for r in sorted(reps))
+            if len(others) >= 2 and statistics.median(others) > 0:
+                first_ratios.append(first / statistics.median(others))
+        reps = next(iter(processes.values()))
         cell: dict[str, Any] = {
             "algorithm": algorithm,
             "dataset": dataset,
             "size": size,
             **stats,
-            "first_ratio": first_ratio,
+            "processes": len(processes),
+            "first_ratio": statistics.median(first_ratios) if first_ratios else None,
             "skipped": run["skipped"].get(key, 0),
             "invalid": run["invalid"].get(key, 0),
         }
-        for name, series in counters.items():
+        for name in COUNTERS:
+            series = [m[name] for m in measured]
             cell[name] = statistics.fmean(series)
             cell[name + "_constant"] = min(series) == max(series)
-        cell["_times"] = dict(zip(ordered_reps, times))
-        cell["_counters"] = {r: (reps[r]["comparisons"], reps[r]["swaps"], reps[r]["movements"]) for r in ordered_reps}
+        cell["_times"] = {(p, r): m["time"] for p, reps_of in processes.items() for r, m in reps_of.items()}
+        cell["_medians"] = {
+            p: statistics.median(m["time"] for m in reps_of.values()) for p, reps_of in processes.items()
+        }
+        # Processes with different counters are reported apart, so any of them stands for the run here.
+        cell["_counters"] = {r: tuple(reps[r][name] for name in COUNTERS) for r in common_reps(run, key)}
         cells[cell_id(algorithm, dataset, size)] = cell
 
     # paired ratio versus the baseline algorithm (same dataset copy in every repetition)
@@ -369,35 +443,41 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
         cell["vs_baseline"] = None
         if base is None:
             continue
-        ratios = [
-            t / base["_times"][r] for r, t in cell["_times"].items() if r in base["_times"] and base["_times"][r] > 0
-        ]
-        if not ratios:
+        by_process: dict[int, list[float]] = {}
+        for (process, rep), time in cell["_times"].items():
+            base_time = base["_times"].get((process, rep), 0)
+            if base_time > 0:
+                by_process.setdefault(process, []).append(time / base_time)
+        if not by_process:
             continue
-        ci = bootstrap_paired_ci(ratios, rng) if cell is not base else (1.0, 1.0)
-        cell["vs_baseline"] = {
-            "ratio": statistics.median(ratios),
-            "lo": ci[0] if ci else None,
-            "hi": ci[1] if ci else None,
-        }
+        ratios = [ratio for group in by_process.values() for ratio in group]
+        medians = [statistics.median(group) for group in by_process.values()]
+        estimate = geometric_mean_ci(medians) if min(medians) > 0 else None
+        if estimate is None:
+            # Too few processes: this interval only covers the variation between repetitions.
+            ci = bootstrap_paired_ci(ratios, rng) if cell is not base else (1.0, 1.0)
+            estimate = (statistics.median(ratios), *(ci or (None, None)))
+        cell["vs_baseline"] = dict(zip(("ratio", "lo", "hi"), estimate))
     return cells
 
 
 def compare_runs(
     cells_a: dict[str, dict[str, Any]],
     cells_b: dict[str, dict[str, Any]],
-    rng: random.Random,
     library_baselines: set[str],
 ) -> dict[str, Any]:
-    """Ratio of B over A (median times) per shared cell, plus exact counter agreement."""
+    """Ratio of B over A (typical process median) per shared cell, plus exact counter agreement."""
     ratios: dict[str, Any] = {}
     compared = mismatches = 0
     examples: list[str] = []
     for key in sorted(set(cells_a) & set(cells_b)):
         a, b = cells_a[key], cells_b[key]
-        ta, tb = list(a["_times"].values()), list(b["_times"].values())
-        ci = bootstrap_ratio_ci(tb, ta, rng)
-        ratio = b["median"] / a["median"] if a["median"] > 0 else None
+        medians_a, medians_b = list(a["_medians"].values()), list(b["_medians"].values())
+        ratio = ci = None
+        if min(medians_a + medians_b) > 0:  # a timer too coarse for the cell records zeros
+            ratio = statistics.geometric_mean(medians_b) / statistics.geometric_mean(medians_a)
+            ci = ratio_ci(medians_a, medians_b)
+        excludes_one = ci is not None and (ci[0] > 1.0 or ci[1] < 1.0)
         shared = sorted(set(a["_counters"]) & set(b["_counters"]))
         if key.split("|", 1)[0] in library_baselines:
             shared = []
@@ -412,7 +492,7 @@ def compare_runs(
             "ratio": ratio,
             "lo": ci[0] if ci else None,
             "hi": ci[1] if ci else None,
-            "significant": bool(ci and (ci[0] > 1.0 or ci[1] < 1.0)),
+            "different": bool(excludes_one and abs(math.log(ratio)) >= math.log(1 + MIN_EFFECT)),
             "counters_equal": equal,
         }
     return {"cells": ratios, "counter_rows_compared": compared, "counter_mismatches": mismatches, "examples": examples}
@@ -429,7 +509,7 @@ def compare_coverage(a: dict[str, Any], b: dict[str, Any], library_baselines: se
     for key in sorted(known_a | known_b):
         if key[0] in library_baselines:
             continue
-        reps_a, reps_b = set(a["rows"].get(key, ())), set(b["rows"].get(key, ()))
+        reps_a, reps_b = common_reps(a, key), common_reps(b, key)
         if key not in known_a or key not in known_b or bool(reps_a) != bool(reps_b):
             missing.append(cell_id(*key))
         elif reps_a != reps_b:
@@ -451,6 +531,20 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
         notes.append("Process was not pinned to a CPU: scheduler migrations add noise.")
     if info.get("system", {}).get("is_wsl"):
         notes.append("WSL2 guest: runs inside a VM; clocks and CPU frequency are controlled by the Windows host.")
+    if info.get("processes") not in (None, run["processes"]):
+        notes.append(f"Only {run['processes']} of {info['processes']} processes have results.")
+    if run["processes"] < MIN_PROCESSES:
+        notes.append(
+            f"Measured in {run['processes']} process(es): at least {MIN_PROCESSES} are needed to tell a time "
+            "difference from noise."
+        )
+    change = speed_range(cells, run["processes"])
+    if change > SPEED_WARN:
+        notes.append(
+            f"Machine speed changed by {change:.0%} between processes of this run (load, heat or power management)."
+        )
+    if run["timed_counters"]:
+        notes.append("Times include the operation counters: this run was made by an earlier version.")
     if info.get("exit_code") not in (None, 0):
         notes.append(f"Benchmark exited with code {info['exit_code']}.")
     if not cells:
@@ -502,7 +596,7 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
             if i == j:
                 continue
             library_baselines = runs[i]["library_baselines"] | runs[j]["library_baselines"]
-            result = compare_runs(aggregated[i], aggregated[j], rng, library_baselines)
+            result = compare_runs(aggregated[i], aggregated[j], library_baselines)
             cross[f"{i}>{j}"] = result["cells"]
             if i < j:
                 missing, rep_notes = compare_coverage(runs[i], runs[j], library_baselines)
@@ -539,6 +633,10 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         flags = {r["meta"]["flags"] for r in runs}
         if len(flags) > 1:
             global_warnings.append("Runs were built with different compilation flags.")
+        if len({r["timed_counters"] for r in runs if r["rows"]}) > 1:
+            global_warnings.append(
+                "Only some runs have times that include the operation counters: time ratios against them are not valid."
+            )
         systems = {(r["info"].get("system", {}) or {}).get("cpu_model") for r in runs}
         if len(systems) > 1:
             global_warnings.append(
@@ -563,7 +661,9 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
                 "warnings": run_warnings(run, aggregated[i]),
                 "cells": {k: public_cell(v) for k, v in aggregated[i].items()},
                 "invalid_rows": sum(run["invalid"].values()),
-                "measured_rows": sum(len(reps) for reps in run["rows"].values()),
+                "measured_rows": sum(len(reps) for cell in run["rows"].values() for reps in cell.values()),
+                "processes": run["processes"],
+                "counter_divergence": counter_divergence(run),
                 "skipped_cells": {cell_id(*key): n for key, n in skipped_cells[i].items()},
                 "invalid_cells": {cell_id(*key): n for key, n in run["invalid"].items()},
                 "library_baselines": sorted(run["library_baselines"]),
@@ -573,7 +673,13 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         "cross": cross,
         "counter_checks": counter_checks,
         "warnings": global_warnings,
-        "thresholds": {"cv": CV_WARN, "first_rep": FIRST_REP_WARN, "min_reps": MIN_REPS_WARN},
+        "thresholds": {
+            "cv": CV_WARN,
+            "first_rep": FIRST_REP_WARN,
+            "min_reps": MIN_REPS_WARN,
+            "min_processes": MIN_PROCESSES,
+            "min_effect": MIN_EFFECT,
+        },
     }
 
 
@@ -648,6 +754,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
     for run in payload["runs"]:
         if run["invalid_rows"]:
             lines.append(f"- **INVALID** rows in {md_code(run['name'])}: {run['invalid_rows']}")
+        if run["counter_divergence"]:
+            lines.append(f"- **MISMATCH** between processes of {md_code(run['name'])}:")
+            lines += [f"  - {md(example)}" for example in run["counter_divergence"][:MAX_EXAMPLES]]
     lines += [f"- Warning: {md(w)}" for w in payload["warnings"]]
     for run in payload["runs"]:
         lines += [f"- {md_code(run['name'])}: {md(w)}" for w in run["warnings"]]
@@ -660,7 +769,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
             "",
             f"### Median time ratio: {md(payload['runs'][j]['name'])} / {md(payload['runs'][0]['name'])}",
             "",
-            "| Algorithm | Median ratio over cells (size >= 1000) | Cells | Significant |",
+            "| Algorithm | Median ratio over cells (size >= 1000) | Cells | Cells that differ |",
             "|---|---|---|---|",
         ]
         for algorithm in payload["algorithms"]:
@@ -670,12 +779,18 @@ def render_markdown(payload: dict[str, Any]) -> str:
                 if k.startswith(algorithm + "|") and int(k.rsplit("|", 1)[1]) >= 1000 and v["ratio"]
             ]
             if picked:
-                significant = sum(1 for v in picked if v["significant"])
+                different = sum(1 for v in picked if v["different"])
                 lines.append(
-                    f"| {md(algorithm)} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {significant} |"
+                    f"| {md(algorithm)} | {statistics.median(v['ratio'] for v in picked):.2f} | {len(picked)} | {different} |"
                 )
-        lines.append("")
-    lines += ["_Times include the cost of the operation counters (instrumentation) inside the timed region._", ""]
+        lines += [
+            "",
+            (
+                f"_A cell differs when its 95% interval excludes 1 and the ratio is at least {MIN_EFFECT:.0%} away from 1. "
+                f"The interval needs {MIN_PROCESSES} processes per run._"
+            ),
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -701,7 +816,7 @@ def main() -> int:
         "--fail-on-mismatch",
         action="store_true",
         help="exit with status 3 if counters differ across runs, if the runs do not cover the same cells and "
-        "repetitions, if a run has no measured repetition, or if any repetition was INVALID",
+        "repetitions, if counters differ between processes of a run, if a run has no measured repetition, or if any repetition was INVALID",
     )
     args = parser.parse_args()
 
@@ -717,12 +832,17 @@ def main() -> int:
     failed_checks = [c for c in payload["counter_checks"] if c["status"] != "OK"]
     invalid_runs = [run for run in payload["runs"] if run["invalid_rows"]]
     empty_runs = [run for run in payload["runs"] if not run["measured_rows"]]
-    problems = failed_checks or invalid_runs or empty_runs
+    divergent_runs = [run for run in payload["runs"] if run["counter_divergence"]]
+    problems = failed_checks or invalid_runs or empty_runs or divergent_runs
     for run in invalid_runs:
         cells = ", ".join(run["invalid_cells"])
         print(
             f"INVALID: {run['name']}: {run['invalid_rows']} repetition(s) failed validation: {cells}", file=sys.stderr
         )
+    for run in divergent_runs:
+        print(f"COUNTER CHECK MISMATCH: between processes of {run['name']}", file=sys.stderr)
+        for example in run["counter_divergence"][:MAX_EXAMPLES]:
+            print(f"  {example}", file=sys.stderr)
     for run in empty_runs:
         print(f"EMPTY: {run['name']}: no measured repetitions", file=sys.stderr)
     for check in failed_checks:
