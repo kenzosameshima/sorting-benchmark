@@ -106,6 +106,14 @@ class ReportTests(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
+    def run_main(self, *args: str) -> tuple[int, str]:
+        """Run main() writing under self.tmp and return (exit code, stderr)."""
+        argv = ["build_report.py", *args, "--output", str(self.tmp / "report.html")]
+        errors = io.StringIO()
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        with mock.patch.object(sys, "argv", argv), quiet, contextlib.redirect_stderr(errors):
+            return br.main(), errors.getvalue()
+
     def payload(self, *runs: Path):
         return br.build_payload([br.load_run(r) for r in runs], "quick", "T")
 
@@ -225,6 +233,60 @@ class ReportTests(unittest.TestCase):
             content = output.read_bytes()
             self.assertIn(b"my-run", content)
             self.assertNotIn(b"\r", content)
+
+    def gate(self, rows_a: list[dict], rows_b: list[dict]) -> tuple[int, str, dict, str]:
+        """--fail-on-mismatch on two runs: (exit code, stderr, counter check, Markdown)."""
+        a, b = write_run(self.tmp / "a", rows_a, "a"), write_run(self.tmp / "b", rows_b, "b")
+        markdown = self.tmp / "summary.md"
+        code, errors = self.run_main(str(a), str(b), "--fail-on-mismatch", "--markdown", str(markdown))
+        return code, errors, self.payload(a, b)["counter_checks"][0], markdown.read_text(encoding="utf-8")
+
+    def test_gate_accepts_equal_runs_and_a_single_run(self) -> None:
+        code, _, check, markdown = self.gate(make_rows(), make_rows(2.0))
+        self.assertEqual((code, check["status"], check["missing"]), (0, "OK", []))
+        self.assertIn("**OK**", markdown)
+        self.assertEqual(self.run_main(str(self.tmp / "a"), "--fail-on-mismatch")[0], 0)
+
+    def test_gate_rejects_different_counters(self) -> None:
+        code, _, check, markdown = self.gate(make_rows(), make_rows(comparisons_shift=1))
+        self.assertEqual((code, check["status"]), (3, "MISMATCH"))
+        self.assertIn("**MISMATCH**", markdown)
+
+    def test_gate_rejects_runs_with_nothing_in_common(self) -> None:
+        code, errors, check, markdown = self.gate(make_rows(), [{**row, "size": 200} for row in make_rows()])
+        self.assertEqual((code, check["status"], check["compared"]), (3, "INCOMPLETE", 0))
+        self.assertEqual(
+            check["missing"], ["bubble|random|100", "bubble|random|200", "quick|random|100", "quick|random|200"]
+        )
+        self.assertIn("**INCOMPLETE**", markdown)
+        self.assertIn("quick|random|200", errors)
+
+    def test_gate_rejects_a_cell_missing_from_one_run(self) -> None:
+        code, errors, check, markdown = self.gate(
+            make_rows(), [row for row in make_rows() if row["algorithm"] != "bubble"]
+        )
+        self.assertEqual((code, check["status"], check["missing"]), (3, "INCOMPLETE", ["bubble|random|100"]))
+        self.assertIn("bubble|random|100", errors)
+        self.assertIn("**INCOMPLETE**", markdown)
+
+    def test_gate_rejects_a_repetition_missing_from_one_run(self) -> None:
+        code, errors, check, _ = self.gate(make_rows(), make_rows()[:-1])
+        self.assertEqual((code, check["status"], check["missing"]), (3, "INCOMPLETE", []))
+        self.assertIn("bubble|random|100: repetitions 6 in only one run", errors)
+
+    def test_gate_accepts_cells_skipped_in_both_runs_only(self) -> None:
+        skipped = [
+            {"algorithm": "bubble", "size": 9000, "rep": 1, "dataset_type": "random", "status": "SKIPPED"},
+        ]
+        measured = [{**row, "size": 9000} for row in make_rows() if row["algorithm"] == "bubble"]
+        self.assertEqual(self.gate(make_rows() + skipped, make_rows() + skipped)[0], 0)
+        code, _, check, _ = self.gate(make_rows() + skipped, make_rows() + measured)
+        self.assertEqual((code, check["missing"]), (3, ["bubble|random|9000"]))
+
+    def test_gate_ignores_missing_library_baselines(self) -> None:
+        library = [{**row, "algorithm": "qsort"} for row in make_rows() if row["algorithm"] == "quick"]
+        code, _, check, _ = self.gate(make_rows() + library, make_rows())
+        self.assertEqual((code, check["missing"]), (0, []))
 
 
 if __name__ == "__main__":
