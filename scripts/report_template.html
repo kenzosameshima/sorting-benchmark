@@ -139,7 +139,7 @@ summary { cursor: pointer; font-weight: 600; }
     <div class="tip" id="tip" hidden></div>
   </div>
   <p class="hint" id="chart-hint"></p>
-  <p class="hint" id="skipped" hidden></p>
+  <div class="hint" id="missing" hidden></div>
   <details id="values">
     <summary>Exact values as a table</summary>
     <div class="tablewrap" id="values-table" tabindex="0" role="region" aria-label="Exact values"></div>
@@ -564,35 +564,51 @@ function showTip(event, box) {
 }
 
 /* ---------- cells without measurements ---------- */
-function skippedOf(run) {
-  const inDataset = (id) => id.split("|")[1] === state.dataset;
-  let ids;
-  if (run.skipped_cells) ids = Object.keys(run.skipped_cells).filter(inDataset);
-  else { // older data: a size that the run measured with other algorithms
-    const sizes = new Set(Object.values(run.cells).filter((c) => c.dataset === state.dataset).map((c) => c.size));
-    ids = DATA.algorithms.flatMap((alg) => [...sizes].map((size) => cellKey(alg, state.dataset, size))).filter((id) => !run.cells[id]);
-  }
-  const byAlg = new Map();
-  for (const id of ids) {
-    const [alg, , size] = id.split("|");
-    if (DATA.algorithms.includes(alg) && !state.algs.has(alg)) continue;
-    byAlg.set(alg, [...(byAlg.get(alg) || []), Number(size)]);
-  }
-  return [...byAlg].map(([alg, sizes]) => `${alg} (${sizes.sort((a, b) => a - b).map(fmtSize).join(", ")})`).join(", ");
+// Sizes that any run knows for the selected dataset, measured or not.
+function knownSizes(runs) {
+  const ids = runs.flatMap((run) => [run.cells, run.skipped_cells, run.invalid_cells].flatMap((cells) => Object.keys(cells || {})));
+  return [...new Set(ids.map((id) => id.split("|")).filter((part) => part[1] === state.dataset).map((part) => Number(part[2])))];
 }
-function renderSkipped() {
+// Text for the cells without a value in one run: skipped, failed validation, or not in its results at all.
+function missingOf(run) {
+  const skipped = run.skipped_cells || {}, invalid = run.invalid_cells || {};
+  // Without the lists of skipped and invalid cells, the reason for a gap is unknown.
+  const gap = run.skipped_cells && (run.invalid_cells || !run.invalid_rows) ? "absent from the results" : "no valid result";
+  const absentRun = !knownSizes([run]).length;
+  const sizes = knownSizes(DATA.runs).sort((a, b) => a - b);
+  const listed = [run.skipped_cells, run.invalid_cells].flatMap((cells) => Object.keys(cells || {}).map((id) => id.split("|")[0]));
+  const algorithms = [...new Set([...DATA.algorithms, ...listed])].filter((alg) => state.algs.has(alg) || !DATA.algorithms.includes(alg));
+  if (absentRun && sizes.length) return `${gap}: the whole dataset`;
+  const reasons = new Map(); // reason -> sizes -> algorithms
+  for (const alg of algorithms) {
+    const byReason = new Map();
+    for (const size of sizes) {
+      const id = cellKey(alg, state.dataset, size);
+      if (run.cells[id]) continue;
+      const reason = id in invalid ? "failed validation" : id in skipped ? "skipped" : gap;
+      byReason.set(reason, [...(byReason.get(reason) || []), fmtSize(size)]);
+    }
+    for (const [reason, list] of byReason) {
+      const key = list.join(", ");
+      if (!reasons.has(reason)) reasons.set(reason, new Map());
+      reasons.get(reason).set(key, [...(reasons.get(reason).get(key) || []), alg]);
+    }
+  }
+  return [...reasons].map(([reason, groups]) => `${reason}: ${[...groups].map(([list, algs]) => `${algs.join(", ")} (${list})`).join("; ")}`).join(". ");
+}
+function renderMissing() {
   const runsByText = new Map();
   for (const run of DATA.runs) {
-    const text = state.runs.has(run.index) ? skippedOf(run) : "";
+    const text = state.runs.has(run.index) ? missingOf(run) : "";
     if (text) runsByText.set(text, [...(runsByText.get(text) || []), run.name]);
   }
-  const node = $("#skipped");
+  const node = $("#missing");
   node.hidden = !runsByText.size;
   node.replaceChildren(
-    h("b", { text: `Not measured on ${state.dataset}: ` }),
-    [...runsByText].map(([text, names]) => (names.length === state.runs.size ? text : `${names.join(", ")}: ${text}`)).join("; "),
-    ". Quadratic algorithms are skipped above the size given by ", h("code", { text: "--skip-quadratic-after" }),
-    "; a cell that failed validation has no value either.");
+    h("b", { text: `Not measured on ${state.dataset}` }),
+    ...[...runsByText].map(([text, names]) => h("div", { text: `${names.length === state.runs.size ? "" : `${names.join(", ")} – `}${text}.` })),
+    ...([...runsByText.keys()].some((text) => /(skipped|no valid result): /.test(text))
+      ? [h("div", {}, "Quadratic algorithms are skipped above the size given by ", h("code", { text: "--skip-quadratic-after" }), ".")] : []));
 }
 
 /* ---------- chart values as a table ---------- */
@@ -600,7 +616,7 @@ function renderValues() {
   const metric = METRICS[state.metric], manyRuns = DATA.runs.length > 1, series = collectSeries();
   const cellOf = (sr, size) => {
     const p = sr.pts.find((q) => q.size === size);
-    if (!p) return h("td", { text: "not measured" });
+    if (!p) return h("td", { text: sr.run.cells[cellKey(sr.alg, state.dataset, size)] ? "no baseline to compare" : "not measured" });
     if (p.v === null) return h("td", { text: "not observable" });
     const hasRange = p.lo !== null && p.lo !== undefined;
     return h("td", {}, metric.fmt(p.v), hasRange ? h("span", { class: "range", text: `${metric.fmt(p.lo)} – ${metric.fmt(p.hi)}` }) : null);
@@ -691,7 +707,7 @@ function renderQuality() {
 }
 
 /* ---------- boot ---------- */
-function renderExplore() { renderChart(); renderSkipped(); renderValues(); }
+function renderExplore() { renderChart(); renderMissing(); renderValues(); }
 function renderAll() { renderExplore(); renderCross(); renderQuality(); }
 renderHeader(); renderRuns(); renderChecks(); renderControls(); renderAll();
 if (typeof ResizeObserver !== "undefined") {
