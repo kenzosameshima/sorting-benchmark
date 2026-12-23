@@ -8,19 +8,36 @@
 :root {
   --bg: #ffffff; --fg: #1b1f24; --muted: #59636e; --card: #f6f8fa; --line: #d1d9e0;
   --accent: #0969da; --good: #1a7f37; --bad: #cf222e; --warn: #9a6700;
-  --faster: 37, 99, 235; --slower: 217, 70, 0;
+  --faster: 37, 99, 235; --slower: 217, 70, 0; --shaded-muted: #333b44;
+  color-scheme: light;
+  /* Series colors, one set per theme: at least 3:1 against --bg, and at least 8 apart
+     (OKLab distance x 100) for normal, protan, deutan and tritan vision. */
+  --alg-bubble: #f00000; --alg-selection: #751bff; --alg-insertion: #088629; --alg-quick: #9c0600;
+  --alg-quick_naive: #c4797a; --alg-merge: #0007c5; --alg-heap: #cb278c; --alg-radix: #000000;
+  --alg-shell: #9f74ff; --alg-qsort: #80218f; --alg-std_sort: #019bc4; --alg-std_stable_sort: #685d5a;
+  --extra-0: #480006; --extra-1: #050036; --extra-2: #3f0567; --extra-3: #083b42;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #30363d;
     --accent: #4493f8; --good: #3fb950; --bad: #f85149; --warn: #d29922;
-    --faster: 88, 150, 255; --slower: 255, 128, 60;
+    --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6;
+    color-scheme: dark;
+    --alg-bubble: #f9a700; --alg-selection: #15c5e7; --alg-insertion: #007859; --alg-quick: #b63815;
+    --alg-quick_naive: #f9766e; --alg-merge: #1369fb; --alg-heap: #e80572; --alg-radix: #dcffcc;
+    --alg-shell: #aea1a8; --alg-qsort: #817193; --alg-std_sort: #a0d581; --alg-std_stable_sort: #aa7c12;
+    --extra-0: #8c90fe; --extra-1: #c62ecb; --extra-2: #60ff2c; --extra-3: #fed0ff;
   }
 }
 :root[data-theme="dark"] {
   --bg: #0d1117; --fg: #e6edf3; --muted: #9198a1; --card: #151b23; --line: #30363d;
   --accent: #4493f8; --good: #3fb950; --bad: #f85149; --warn: #d29922;
-  --faster: 88, 150, 255; --slower: 255, 128, 60;
+  --faster: 88, 150, 255; --slower: 255, 128, 60; --shaded-muted: #dbe0e6;
+  color-scheme: dark;
+  --alg-bubble: #f9a700; --alg-selection: #15c5e7; --alg-insertion: #007859; --alg-quick: #b63815;
+  --alg-quick_naive: #f9766e; --alg-merge: #1369fb; --alg-heap: #e80572; --alg-radix: #dcffcc;
+  --alg-shell: #aea1a8; --alg-qsort: #817193; --alg-std_sort: #a0d581; --alg-std_stable_sort: #aa7c12;
+  --extra-0: #8c90fe; --extra-1: #c62ecb; --extra-2: #60ff2c; --extra-3: #fed0ff;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -69,7 +86,7 @@ th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-weight: 600; background: var(--card); }
 th:first-child, td:first-child { text-align: left; position: sticky; left: 0; background: var(--card); }
 td.sig { font-weight: 700; outline: 1px solid currentColor; outline-offset: -2px; }
-td.nosig { color: var(--muted); }
+td.nosig { color: var(--shaded-muted); }
 tr:last-child td { border-bottom: 0; }
 .flag { margin-left: 4px; }
 details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; background: var(--card); }
@@ -189,9 +206,10 @@ const fmtRatio = (v) => nice3(v) + "×";
 const fmtSize = (n) => (n >= 1e6 ? n / 1e6 + "M" : n >= 1e3 ? n / 1e3 + "k" : String(n));
 const pct = (v) => (v === null || v === undefined ? "–" : (v * 100).toFixed(1) + "%");
 
-const PALETTE = { bubble: "#E69F00", selection: "#56B4E9", insertion: "#009E73", quick: "#D55E00", quick_naive: "#F0A3A3", merge: "#0072B2", heap: "#CC79A7", radix: "#000000", shell: "#999999", qsort: "#8C564B", std_sort: "#17BECF", std_stable_sort: "#7F7F00" };
-const EXTRA = ["#8c564b", "#7f7f7f", "#bcbd22", "#17becf"];
-const colorOf = (alg) => PALETTE[alg] || EXTRA[Math.abs([...alg].reduce((a, c) => a + c.charCodeAt(0), 0)) % EXTRA.length];
+/* Colors are CSS variables so that the page follows theme changes without a redraw. */
+const COLORED = new Set(["bubble", "selection", "insertion", "quick", "quick_naive", "merge", "heap", "radix", "shell", "qsort", "std_sort", "std_stable_sort"]);
+const EXTRA_COUNT = 4;
+const colorOf = (alg) => `var(${COLORED.has(alg) ? `--alg-${alg}` : `--extra-${[...alg].reduce((a, c) => a + c.charCodeAt(0), 0) % EXTRA_COUNT}`})`;
 const DASHES = ["", "7 4", "2 3", "9 3 2 3"];
 const MARKERS = ["circle", "square", "triangle", "diamond"];
 
@@ -423,7 +441,7 @@ function renderChart() {
       const x = px(p.size);
       if (showBars && p.lo !== null && p.lo !== undefined && (!log || p.lo > 0)) {
         const y1 = py(p.hi), y2 = py(p.lo);
-        svg.append(s("path", { d: `M${x},${y1}L${x},${y2}M${x - 3},${y1}L${x + 3},${y1}M${x - 3},${y2}L${x + 3},${y2}`, stroke: color, "stroke-width": 1.2, fill: "none", opacity: 0.8 }));
+        svg.append(s("path", { d: `M${x},${y1}L${x},${y2}M${x - 3},${y1}L${x + 3},${y1}M${x - 3},${y2}L${x + 3},${y2}`, stroke: color, "stroke-width": 1.2, fill: "none" }));
       }
       svg.append(markerShape(marker, x, py(p.v), 3.6, color));
     }
