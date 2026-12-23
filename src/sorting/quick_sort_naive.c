@@ -3,6 +3,7 @@
 static int partition_first_pivot(Image arr[], int low, int high, Metrics *metrics) {
   Image pivot = arr[low];
   int i = low + 1;
+  metrics->movements++;
 
   for (int j = low + 1; j <= high; j++) {
     metrics->comparisons++;
