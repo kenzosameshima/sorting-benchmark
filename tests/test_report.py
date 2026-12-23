@@ -311,6 +311,7 @@ class ReportTests(unittest.TestCase):
             ("time", "nan"),
             ("time", "inf"),
             ("time", "-1"),
+            ("time", "1e-320"),  # would overflow a ratio to infinity
             ("time", "fast"),
             ("rep", "x"),
             ("size", ""),
@@ -356,10 +357,30 @@ class ReportTests(unittest.TestCase):
             '{"label": 3}',
             '{"git": {"commit": 12}}',
             '{"system": {"cpu_model": ["x"]}}',
+            '{"system": {"logical_cpus": "8"}}',
+            '{"system": {"memory_bytes": true}}',
+            '{"system": {"is_wsl": "no"}}',
+            '{"system": {"power": "fast"}}',
+            '{"system": {"power": {"plan": {}}}}',
+            '{"compiler": {"target": 1}}',
+            '{"cmake": {"generator": []}}',
+            '{"pinning": {"cpu": "1"}}',
+            '{"duration_seconds": "1"}',
+            '{"exit_code": {}}',
+            '{"benchmark_args": 5}',
+            '{"benchmark_args": "--seed 42"}',
+            '{"benchmark_args": ["--seed", 42]}',
         ):
             with self.subTest(content=content):
                 (run / "run_info.json").write_text(content, encoding="utf-8")
                 self.assert_rejected(run, "run_info.json")
+
+    def test_utf8_byte_order_mark_is_accepted(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "with-bom")
+        for file in (run / "results" / "results.csv", run / "run_info.json"):
+            file.write_bytes(b"\xef\xbb\xbf" + file.read_bytes())
+        loaded = br.load_run(run)
+        self.assertEqual((loaded["label"], len(loaded["rows"])), ("with-bom", 2))
 
     def test_null_sections_are_treated_as_absent(self) -> None:
         sections = dict.fromkeys(("git", "system", "compiler", "cxx_compiler", "cmake", "pinning"))

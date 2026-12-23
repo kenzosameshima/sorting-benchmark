@@ -16,6 +16,7 @@ from unittest import mock
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
+import build_report as br
 import run_suite as rs
 
 REAL_POPEN = subprocess.Popen
@@ -152,6 +153,11 @@ class MainTests(unittest.TestCase):
             info = self.run_main()
         self.assertEqual(info["exit_code"], 0)
         self.assertNotIn(b"\r", (self.tmp / "runs" / "x" / "run_info.json").read_bytes())
+
+    def test_report_accepts_the_run_info_that_is_written(self) -> None:
+        self.use_compilers("/fake/clang", "/fake/clang++")
+        info = self.run_main()
+        self.assertEqual(br.load_info(self.tmp / "runs" / "x" / "run_info.json"), info)
 
     def test_run_info_records_both_compilers(self) -> None:
         self.use_compilers("/fake/clang", "/fake/clang++")
