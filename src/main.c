@@ -194,7 +194,8 @@ int main(int argc, char *argv[]) {
       }
       i++;
     } else if (strcmp(argv[i], "--dump-dataset") == 0) {
-      if (!value) {
+      /* A leading '-' is most likely the next argument; "./-dir" still works. */
+      if (!value || *value == '\0' || *value == '-') {
         return reject_value(argv[0], argv[i], value);
       }
       config.dump_dir = value;
