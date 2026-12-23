@@ -288,6 +288,100 @@ class ReportTests(unittest.TestCase):
         code, _, check, _ = self.gate(make_rows() + library, make_rows())
         self.assertEqual((code, check["missing"]), (0, []))
 
+    def assert_rejected(self, run: Path, *fragments: str) -> None:
+        """main() must stop with a one-line error that contains every fragment."""
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(str(run))
+        message = str(caught.exception.code)
+        self.assertTrue(message.startswith("error: "), message)
+        self.assertNotIn("\n", message)
+        for fragment in fragments:
+            self.assertIn(fragment, message)
+
+    def test_html_comment_and_script_in_run_info_stay_inside_the_data(self) -> None:
+        name = "<!--<script> __REPORT_TITLE__"
+        run = write_run(self.tmp / "a", make_rows(), name)
+        html = br.render_html(br.build_payload([br.load_run(run)], "quick", 'say "hi"'))
+        script = html[html.index("const DATA = ") + len("const DATA = ") :]
+        self.assertNotIn("<!--<script>", html)
+        self.assertEqual(json.JSONDecoder().raw_decode(script)[0]["runs"][0]["name"], name)
+
+    def test_bad_csv_values_name_the_file_and_line(self) -> None:
+        for column, value in (
+            ("time", "nan"),
+            ("time", "inf"),
+            ("time", "-1"),
+            ("time", "fast"),
+            ("rep", "x"),
+            ("size", ""),
+            ("comparisons", "NA"),
+            ("status", "BROKEN"),
+            ("algorithm", "a|b"),
+        ):
+            with self.subTest(column=column, value=value):
+                rows = make_rows()
+                rows[1][column] = value
+                self.assert_rejected(write_run(self.tmp / "a", rows), "results.csv:3:", column)
+
+    def test_truncated_csv_row_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        with (run / "results" / "results.csv").open("a", encoding="utf-8") as handle:
+            handle.write("quick,100,7,42")
+        self.assert_rejected(run, "results.csv:14:")
+
+    def test_missing_csv_column_is_named(self) -> None:
+        rows = [{k: v for k, v in row.items() if k != "swaps"} for row in make_rows()]
+        run = write_run(self.tmp / "a", rows, header=[name for name in HEADER if name != "swaps"])
+        self.assert_rejected(run, "results.csv", "swaps")
+
+    def test_duplicate_repetition_is_rejected(self) -> None:
+        self.assert_rejected(
+            write_run(self.tmp / "a", make_rows() + make_rows()[:1]), "results.csv:14:", "quick|random|100", "rep 1"
+        )
+
+    def test_undecodable_csv_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        (run / "results" / "results.csv").write_bytes(b"\xff\xfe")
+        self.assert_rejected(run, "results.csv")
+
+    def test_unusable_run_info_is_rejected(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        for content in (
+            "{",
+            "[1]",
+            "null",
+            '{"x": NaN}',
+            '{"x": 1e999}',
+            '{"git": "main"}',
+            '{"label": 3}',
+            '{"git": {"commit": 12}}',
+            '{"system": {"cpu_model": ["x"]}}',
+        ):
+            with self.subTest(content=content):
+                (run / "run_info.json").write_text(content, encoding="utf-8")
+                self.assert_rejected(run, "run_info.json")
+
+    def test_null_sections_are_treated_as_absent(self) -> None:
+        sections = dict.fromkeys(("git", "system", "compiler", "cxx_compiler", "cmake", "pinning"))
+        run = write_run(self.tmp / "a", make_rows(), info=sections)
+        self.assertEqual(self.run_main(str(run), "--markdown", str(self.tmp / "s.md"))[0], 0)
+        self.assertEqual(br.load_run(run)["info"].keys() & sections.keys(), set())
+
+    def test_markdown_escapes_untrusted_text(self) -> None:
+        info = {
+            "display_name": "evil`|\nrow",
+            "system": {"cpu_model": "a|b\n<img src=x>", "os": "![i](http://x.test) www.x.test"},
+            "git": {"commit": "[a](b)"},
+        }
+        runs = [write_run(self.tmp / name, make_rows(), info=info) for name in ("a", "b")]
+        markdown = br.render_markdown(self.payload(*runs))
+        table = markdown.split("### Integrity")[0].splitlines()
+        self.assertEqual(len(table), 7)  # title, blank, header, separator, two runs, blank
+        self.assertIn(r"a\|b &lt;img src=x&gt;", table[4])
+        self.assertIn(r"!\[i\](http\://x.test) www\.x.test", table[4])
+        self.assertIn(r"\[a\](b)", table[4])
+        self.assertNotIn("evil`", markdown.replace(r"evil\`", ""))
+
 
 if __name__ == "__main__":
     unittest.main()
