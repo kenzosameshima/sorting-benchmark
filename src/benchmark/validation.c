@@ -35,6 +35,34 @@ int has_valid_id_permutation(const Image images[], int n) {
   return 1;
 }
 
-int validate_sorted_images(const Image images[], int n) {
-  return is_sorted_by_size(images, n) && has_valid_id_permutation(images, n);
+/* Each id must still carry the key it had in the input. Ids are looked up
+ * rather than used as positions because datasets are shuffled. */
+static int has_original_keys(const Image original[], const Image sorted[], int n) {
+  int *size_by_id;
+  int ok = 1;
+
+  if (n == 0) {
+    return 1;
+  }
+
+  size_by_id = malloc((size_t)n * sizeof(*size_by_id));
+  if (!size_by_id) {
+    return 0;
+  }
+
+  for (int i = 0; i < n; i++) {
+    size_by_id[original[i].id] = original[i].size;
+  }
+
+  for (int i = 0; i < n && ok; i++) {
+    ok = sorted[i].size == size_by_id[sorted[i].id];
+  }
+
+  free(size_by_id);
+  return ok;
+}
+
+int validate_sorted_images(const Image original[], const Image sorted[], int n) {
+  return is_sorted_by_size(sorted, n) && has_valid_id_permutation(original, n) &&
+         has_valid_id_permutation(sorted, n) && has_original_keys(original, sorted, n);
 }

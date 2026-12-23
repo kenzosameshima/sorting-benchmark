@@ -313,9 +313,9 @@ Dataset generation is centralized in `src/data/generator.c`.
   `0..9999` of `random`; exercises every radix pass
 - `all`: benchmark convenience mode that runs every concrete dataset type
 
-Validation uses sorted-order checks plus O(n) id-permutation validation, so the
-benchmark confirms every generated element id appears exactly once without the
-old quadratic item-matching pass.
+Validation checks, in O(n) and outside the timed region, that the output is
+sorted, that every generated element id appears exactly once, and that each id
+still has the size it had in the input.
 
 ## Algorithms Evaluated
 

@@ -185,7 +185,7 @@ static int run_size(const BenchmarkConfig *config,
       algorithms[a].sort(work_array, n, temp_buffer, &metrics);
       end = now_seconds();
 
-      if (!validate_sorted_images(work_array, n)) {
+      if (!validate_sorted_images(base_dataset, work_array, n)) {
         fprintf(stderr,
                 "Validation failed: %s (dataset=%s, n=%d, repetition=%d).\n",
                 algorithms[a].name,
