@@ -277,6 +277,44 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.main("--label", "x", "--processes", "2", "--force"), 0)
         self.assertFalse((run / "process-3").exists())
 
+    def make_earlier_run(self) -> Path:
+        run = self.tmp / "runs" / "x"
+        self.assertEqual(self.main("--label", "x", "--processes", "2"), 0)
+        for number in (1, 2):
+            (run / f"process-{number}" / "results").mkdir()
+            (run / f"process-{number}" / "results" / "results.csv").write_text("algorithm\nold\n", encoding="utf-8")
+        return run
+
+    def test_forced_run_that_measures_nothing_keeps_the_earlier_run(self) -> None:
+        run = self.make_earlier_run()
+        before = {p.relative_to(run): p.read_bytes() for p in run.rglob("*") if p.is_file()}
+        self.benchmark_code = "raise SystemExit(1)"  # what a mistyped --sizes does
+        self.assertEqual(self.main("--label", "x", "--processes", "3", "--force"), 1)
+        self.assertEqual({p.relative_to(run): p.read_bytes() for p in run.rglob("*") if p.is_file()}, before)
+        self.assertIn("kept", self.stderr.getvalue())
+
+    def test_forced_run_with_results_replaces_the_earlier_run(self) -> None:
+        run = self.make_earlier_run()
+        self.benchmark_code = (
+            "import os; os.makedirs('results'); open('results/results.csv', 'w').write('algorithm\\nnew\\n')"
+        )
+        self.assertEqual(self.main("--label", "x", "--processes", "1", "--force"), 0)
+        files = {p.relative_to(run).as_posix() for p in run.rglob("*") if p.is_file()}
+        self.assertEqual(files, {"results/results.csv", "run.log", "run_info.json"})
+
+    def test_summary_rows_alone_count_as_results(self) -> None:
+        results = self.tmp / "runs" / "x" / "results"
+        results.mkdir(parents=True)
+        (results / "summary.csv").write_text("algorithm\nquick\n", encoding="utf-8")
+        self.assertEqual(self.main("--label", "x"), 2)
+
+    def test_file_in_place_of_a_process_directory_is_an_error(self) -> None:
+        run = self.make_earlier_run()
+        (run / "process-3").touch()
+        self.assertEqual(self.main("--label", "x", "--processes", "3", "--force"), 2)
+        self.assertIn("process-3 is not a directory", self.stderr.getvalue())
+        self.assertTrue((run / "process-1" / "results" / "results.csv").exists())
+
     def test_process_count_below_one_is_rejected(self) -> None:
         self.assertEqual(self.main("--label", "x", "--processes", "0"), 2)
         self.assertIn("--processes", self.stderr.getvalue())

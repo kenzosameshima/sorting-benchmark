@@ -206,7 +206,7 @@ def bootstrap_paired_ci(ratios: list[float], rng: random.Random) -> tuple[float,
 # ---------------------------------------------------------------------------
 def find_run_files(path: Path) -> tuple[list[Path], Path | None]:
     """Return (one results.csv per process, run_info.json or None) for a run directory or CSV path."""
-    processes = [p for p in path.glob("process-*/results/results.csv") if p.parts[-3][8:].isdigit()]
+    processes = [p for p in path.glob("process-*/results/results.csv") if re.fullmatch("[0-9]+", p.parts[-3][8:])]
     if processes:
         if (path / "results" / "results.csv").exists():
             raise SystemExit(f"error: {path} holds both results/ and process-N/ results: remove the outdated ones")
@@ -348,6 +348,7 @@ def load_run(path: Path) -> dict[str, Any]:
         "meta": meta,
         "rows": rows,
         "processes": len(results_paths),
+        "process_numbers": [int(p.parts[-3][8:]) if len(results_paths) > 1 else 1 for p in results_paths],
         "timed_counters": timed_counters,
         "skipped": skipped,
         "invalid": invalid,
@@ -366,10 +367,14 @@ def sort_key(item: str, order: list[str]) -> tuple[int, str]:
     return (order.index(item) if item in order else len(order), item)
 
 
-def common_reps(run: dict[str, Any], key: tuple[str, str, int]) -> set[int]:
-    """Repetitions of a cell that every process of the run measured."""
-    processes = run["rows"].get(key, {})
-    return set.intersection(*map(set, processes.values())) if len(processes) == run["processes"] else set()
+def measured_reps(run: dict[str, Any], key: tuple[str, str, int]) -> set[int]:
+    """Repetitions of a cell that any process of the run measured."""
+    return set().union(*run["rows"].get(key, {}).values())
+
+
+def counter_values(processes: dict[int, dict[int, dict[str, Any]]], rep: int) -> set[tuple[int, ...]]:
+    """Every distinct set of counters that the processes of a run recorded for one repetition."""
+    return {tuple(reps[rep][name] for name in COUNTERS) for reps in processes.values() if rep in reps}
 
 
 def counter_divergence(run: dict[str, Any]) -> list[str]:
@@ -378,10 +383,26 @@ def counter_divergence(run: dict[str, Any]) -> list[str]:
     for key, processes in sorted(run["rows"].items()):
         if key[0] in run["library_baselines"]:
             continue
-        for rep in sorted(common_reps(run, key)):
-            counters = {tuple(reps[rep][c] for c in COUNTERS) for reps in processes.values()}
+        for rep in sorted(measured_reps(run, key)):
+            counters = counter_values(processes, rep)
             if len(counters) > 1:
                 found.append(f"{cell_id(*key)} rep {rep}: " + " vs ".join(map(str, sorted(counters))))
+    return found
+
+
+def process_gaps(run: dict[str, Any]) -> list[str]:
+    """Repetitions that some process of the run lacks although another measured them."""
+    found = []
+    for key, processes in sorted(run["rows"].items()):
+        if key in run["invalid"]:
+            continue  # reported as INVALID
+        for process in range(run["processes"]):
+            lacking = sorted(measured_reps(run, key) - set(processes.get(process, ())))
+            if lacking:
+                reps = ", ".join(map(str, lacking))
+                found.append(
+                    f"{cell_id(*key)}: repetitions {reps} missing from process {run['process_numbers'][process]}"
+                )
     return found
 
 
@@ -414,7 +435,6 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
             first, *others = (reps[r]["time"] for r in sorted(reps))
             if len(others) >= 2 and statistics.median(others) > 0:
                 first_ratios.append(first / statistics.median(others))
-        reps = next(iter(processes.values()))
         cell: dict[str, Any] = {
             "algorithm": algorithm,
             "dataset": dataset,
@@ -433,8 +453,7 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
         cell["_medians"] = {
             p: statistics.median(m["time"] for m in reps_of.values()) for p, reps_of in processes.items()
         }
-        # Processes with different counters are reported apart, so any of them stands for the run here.
-        cell["_counters"] = {r: tuple(reps[r][name] for name in COUNTERS) for r in common_reps(run, key)}
+        cell["_counters"] = {r: counter_values(processes, r) for r in measured_reps(run, key)}
         cells[cell_id(algorithm, dataset, size)] = cell
 
     # paired ratio versus the baseline algorithm (same dataset copy in every repetition)
@@ -453,7 +472,9 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
         ratios = [ratio for group in by_process.values() for ratio in group]
         medians = [statistics.median(group) for group in by_process.values()]
         estimate = geometric_mean_ci(medians) if min(medians) > 0 else None
-        if estimate is None:
+        if estimate is None and run["processes"] >= MIN_PROCESSES:
+            estimate = (statistics.median(ratios), None, None)
+        elif estimate is None:
             # Too few processes: this interval only covers the variation between repetitions.
             ci = bootstrap_paired_ci(ratios, rng) if cell is not base else (1.0, 1.0)
             estimate = (statistics.median(ratios), *(ci or (None, None)))
@@ -481,13 +502,14 @@ def compare_runs(
         shared = sorted(set(a["_counters"]) & set(b["_counters"]))
         if key.split("|", 1)[0] in library_baselines:
             shared = []
-        equal = all(a["_counters"][r] == b["_counters"][r] for r in shared) if shared else None
-        if shared:
-            compared += len(shared)
-            bad = [r for r in shared if a["_counters"][r] != b["_counters"][r]]
-            mismatches += len(bad)
-            if bad and len(examples) < MAX_EXAMPLES:
-                examples.append(f"{key} rep {bad[0]}: {a['_counters'][bad[0]]} vs {b['_counters'][bad[0]]}")
+        # A run whose own processes disagree cannot match another one.
+        bad = [r for r in shared if len(a["_counters"][r] | b["_counters"][r]) > 1]
+        equal = not bad if shared else None
+        compared += len(shared)
+        mismatches += len(bad)
+        if bad and len(examples) < MAX_EXAMPLES:
+            sides = (" or ".join(map(str, sorted(cell["_counters"][bad[0]]))) for cell in (a, b))
+            examples.append(f"{key} rep {bad[0]}: " + " vs ".join(sides))
         ratios[key] = {
             "ratio": ratio,
             "lo": ci[0] if ci else None,
@@ -509,7 +531,7 @@ def compare_coverage(a: dict[str, Any], b: dict[str, Any], library_baselines: se
     for key in sorted(known_a | known_b):
         if key[0] in library_baselines:
             continue
-        reps_a, reps_b = common_reps(a, key), common_reps(b, key)
+        reps_a, reps_b = measured_reps(a, key), measured_reps(b, key)
         if key not in known_a or key not in known_b or bool(reps_a) != bool(reps_b):
             missing.append(cell_id(*key))
         elif reps_a != reps_b:
@@ -532,7 +554,7 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
     if info.get("system", {}).get("is_wsl"):
         notes.append("WSL2 guest: runs inside a VM; clocks and CPU frequency are controlled by the Windows host.")
     if info.get("processes") not in (None, run["processes"]):
-        notes.append(f"Only {run['processes']} of {info['processes']} processes have results.")
+        notes.append(f"{run['processes']} process(es) have results, but run_info.json records {info['processes']}.")
     if run["processes"] < MIN_PROCESSES:
         notes.append(
             f"Measured in {run['processes']} process(es): at least {MIN_PROCESSES} are needed to tell a time "
@@ -664,6 +686,7 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
                 "measured_rows": sum(len(reps) for cell in run["rows"].values() for reps in cell.values()),
                 "processes": run["processes"],
                 "counter_divergence": counter_divergence(run),
+                "process_gaps": process_gaps(run),
                 "skipped_cells": {cell_id(*key): n for key, n in skipped_cells[i].items()},
                 "invalid_cells": {cell_id(*key): n for key, n in run["invalid"].items()},
                 "library_baselines": sorted(run["library_baselines"]),
@@ -757,6 +780,9 @@ def render_markdown(payload: dict[str, Any]) -> str:
         if run["counter_divergence"]:
             lines.append(f"- **MISMATCH** between processes of {md_code(run['name'])}:")
             lines += [f"  - {md(example)}" for example in run["counter_divergence"][:MAX_EXAMPLES]]
+        if run["process_gaps"]:
+            lines.append(f"- **INCOMPLETE** processes in {md_code(run['name'])}:")
+            lines += [f"  - {md(example)}" for example in run["process_gaps"][:MAX_EXAMPLES]]
     lines += [f"- Warning: {md(w)}" for w in payload["warnings"]]
     for run in payload["runs"]:
         lines += [f"- {md_code(run['name'])}: {md(w)}" for w in run["warnings"]]
@@ -786,7 +812,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         lines += [
             "",
             (
-                f"_A cell differs when its 95% interval excludes 1 and the ratio is at least {MIN_EFFECT:.0%} away from 1. "
+                f"_A cell differs when its 95% interval excludes 1 and the difference is at least {MIN_EFFECT:.0%} (a factor of {1 + MIN_EFFECT}). "
                 f"The interval needs {MIN_PROCESSES} processes per run._"
             ),
             "",
@@ -816,7 +842,7 @@ def main() -> int:
         "--fail-on-mismatch",
         action="store_true",
         help="exit with status 3 if counters differ across runs, if the runs do not cover the same cells and "
-        "repetitions, if counters differ between processes of a run, if a run has no measured repetition, or if any repetition was INVALID",
+        "repetitions, if processes of a run differ in counters or coverage, if a run has no measured repetition, or if any repetition was INVALID",
     )
     args = parser.parse_args()
 
@@ -833,7 +859,8 @@ def main() -> int:
     invalid_runs = [run for run in payload["runs"] if run["invalid_rows"]]
     empty_runs = [run for run in payload["runs"] if not run["measured_rows"]]
     divergent_runs = [run for run in payload["runs"] if run["counter_divergence"]]
-    problems = failed_checks or invalid_runs or empty_runs or divergent_runs
+    gap_runs = [run for run in payload["runs"] if run["process_gaps"]]
+    problems = failed_checks or invalid_runs or empty_runs or divergent_runs or gap_runs
     for run in invalid_runs:
         cells = ", ".join(run["invalid_cells"])
         print(
@@ -842,6 +869,10 @@ def main() -> int:
     for run in divergent_runs:
         print(f"COUNTER CHECK MISMATCH: between processes of {run['name']}", file=sys.stderr)
         for example in run["counter_divergence"][:MAX_EXAMPLES]:
+            print(f"  {example}", file=sys.stderr)
+    for run in gap_runs:
+        print(f"INCOMPLETE: {run['name']}: its processes did not measure the same cells", file=sys.stderr)
+        for example in run["process_gaps"][:MAX_EXAMPLES]:
             print(f"  {example}", file=sys.stderr)
     for run in empty_runs:
         print(f"EMPTY: {run['name']}: no measured repetitions", file=sys.stderr)

@@ -176,16 +176,61 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("bubble|random|100 rep 1: (1001, 10, 30) vs (1002, 10, 30)", errors)
 
-    def test_repetition_missing_from_one_process_is_not_covered(self) -> None:
-        a = write_processes(self.tmp / "a", [make_rows(), make_rows()], label="a")
-        b = write_processes(self.tmp / "b", [make_rows(), make_rows()[:-1]], label="b")
-        check = self.payload(a, b)["counter_checks"][0]
-        self.assertEqual(check["status"], "INCOMPLETE")
-        self.assertIn("bubble|random|100: repetitions 6", check["examples"][0])
+    def test_cell_missing_from_one_process_fails_the_gate_and_is_named(self) -> None:
+        without_bubble = [row for row in make_rows() if row["algorithm"] != "bubble"]
+        run = write_processes(self.tmp / "a", [make_rows(), make_rows(), without_bubble])
+        code, errors = self.run_main(str(run), "--fail-on-mismatch")
+        self.assertEqual(code, 3)
+        self.assertIn("bubble|random|100: repetitions 1, 2, 3, 4, 5, 6 missing from process 3", errors)
+        other = write_processes(self.tmp / "b", [make_rows()] * 3, label="b")
+        check = self.payload(other, run)["counter_checks"][0]
+        self.assertEqual((check["status"], check["missing"]), ("OK", []))  # both runs did measure the cell
+
+    def test_gap_names_the_process_by_its_directory(self) -> None:
+        run = write_processes(self.tmp / "a", [make_rows(), make_rows(), make_rows()[:-1]])
+        (run / "process-1" / "results" / "results.csv").unlink()
+        gaps = self.payload(run)["runs"][0]["process_gaps"]
+        self.assertEqual(gaps, ["bubble|random|100: repetitions 6 missing from process 3"])
+
+    def test_counter_difference_is_found_in_cells_that_a_process_lacks(self) -> None:
+        def shifted(shift: int) -> list[dict]:
+            return [r for r in make_rows(comparisons_shift=shift) if r["algorithm"] == "bubble"]
+
+        def quick() -> list[dict]:
+            return [r for r in make_rows() if r["algorithm"] == "quick"]
+
+        a = write_processes(self.tmp / "a", [make_rows(), make_rows(), quick()], label="a")
+        b = write_processes(self.tmp / "b", [quick() + shifted(7), quick() + shifted(7), quick()], label="b")
+        self.assertEqual(self.payload(a, b)["counter_checks"][0]["status"], "MISMATCH")
+        alone = write_processes(self.tmp / "c", [make_rows(), quick() + shifted(1), quick()], label="c")
+        self.assertEqual(len(self.payload(alone)["runs"][0]["counter_divergence"]), 6)
+
+    def test_run_that_disagrees_with_itself_does_not_match_another(self) -> None:
+        good = write_processes(self.tmp / "a", [make_rows()] * 3, label="a")
+        for order in ((0, 0, 1), (1, 0, 0)):
+            with self.subTest(order=order):
+                rows = [make_rows(comparisons_shift=shift) for shift in order]
+                bad = write_processes(self.tmp / "b", rows, label="b")
+                self.assertEqual(self.payload(good, bad)["counter_checks"][0]["status"], "MISMATCH")
+
+    def test_zero_time_in_one_process_leaves_no_interval(self) -> None:
+        zero = [{**row, "time": "0.000000000"} if row["algorithm"] == "bubble" else row for row in make_rows()]
+        run = write_processes(self.tmp / "a", [make_rows(), make_rows(), make_rows(), zero])
+        relative = self.payload(run)["runs"][0]["cells"]["bubble|random|100"]["vs_baseline"]
+        self.assertAlmostEqual(relative["ratio"], 4.0, places=6)
+        self.assertIsNone(relative["lo"])
+
+    def test_directory_that_only_resembles_a_process_is_ignored(self) -> None:
+        run = write_run(self.tmp / "a", make_rows())
+        write_run(run / "process-\u00b2", make_rows())
+        self.assertEqual(self.payload(run)["runs"][0]["processes"], 1)
 
     def test_process_count_other_than_recorded_is_a_warning(self) -> None:
         run = write_processes(self.tmp / "a", [make_rows(), make_rows()], info={"processes": 5})
-        self.assertIn("2 of 5 processes", " ".join(self.payload(run)["runs"][0]["warnings"]))
+        self.assertIn(
+            "2 process(es) have results, but run_info.json records 5",
+            " ".join(self.payload(run)["runs"][0]["warnings"]),
+        )
 
     def test_results_of_one_and_of_several_processes_together_are_rejected(self) -> None:
         run = write_processes(self.tmp / "a", [make_rows()])
