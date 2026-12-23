@@ -20,6 +20,9 @@ typedef struct {
   int is_library_baseline;
 } SortAlgorithm;
 
+// The same algorithms in the same order. The first list counts operations; the
+// second leaves its metrics at zero and is the one to time.
 const SortAlgorithm *get_sort_algorithms(size_t *count);
+const SortAlgorithm *get_uncounted_sort_algorithms(size_t *count);
 
 #endif

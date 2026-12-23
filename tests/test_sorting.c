@@ -259,6 +259,47 @@ static int test_registry_module(void) {
          algorithms[0].sort != NULL;
 }
 
+/* The timed build must sort exactly like the counted one and never count. An
+ * algorithm missing from the renames in sorting.h fails here. */
+static int test_uncounted_build(void) {
+  enum { COUNT_IMAGES = 500 };
+  size_t count = 0U;
+  size_t uncounted_count = 0U;
+  const SortAlgorithm *counted = get_sort_algorithms(&count);
+  const SortAlgorithm *uncounted = get_uncounted_sort_algorithms(&uncounted_count);
+  Image original[COUNT_IMAGES];
+  Image expected[COUNT_IMAGES];
+  Image images[COUNT_IMAGES];
+  Image temp[COUNT_IMAGES];
+  Rng rng;
+  int ok = count == uncounted_count;
+
+  rng_seed(&rng, 7U);
+  generate_images(original, COUNT_IMAGES, &rng, DATASET_FEW_UNIQUE);
+
+  for (size_t a = 0; ok && a < count; a++) {
+    Metrics metrics;
+
+    memcpy(expected, original, sizeof(original));
+    memcpy(images, original, sizeof(original));
+    counted[a].sort(expected, COUNT_IMAGES, temp, &metrics);
+    if (metrics.comparisons == 0U && metrics.movements == 0U) {
+      fprintf(stderr, "Counted build of %s does not count.\n", counted[a].name);
+      ok = 0;
+    }
+
+    uncounted[a].sort(images, COUNT_IMAGES, temp, &metrics);
+    if (strcmp(counted[a].name, uncounted[a].name) != 0 || metrics.comparisons != 0U ||
+        metrics.swaps != 0U || metrics.movements != 0U ||
+        memcmp(images, expected, sizeof(images)) != 0) {
+      fprintf(stderr, "Uncounted build of %s counts or sorts differently.\n", uncounted[a].name);
+      ok = 0;
+    }
+  }
+
+  return ok;
+}
+
 static int test_csv_writer_module(void) {
   ResultFiles files;
 
@@ -738,6 +779,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_registry_module()) {
     fprintf(stderr, "Failure: registry module.\n");
+    failures++;
+  }
+
+  if (!test_uncounted_build()) {
+    fprintf(stderr, "Failure: uncounted build.\n");
     failures++;
   }
 

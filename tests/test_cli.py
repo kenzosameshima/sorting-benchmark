@@ -59,6 +59,16 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assertEqual(flags["std_stable_sort"], "1")
         self.assertEqual(flags["quick"], "0")
 
+    def test_times_are_marked_as_free_of_counters_and_counters_are_still_reported(self):
+        self.run_benchmark("--sizes", "100")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            rows = list(csv.DictReader(file))
+
+        self.assertEqual({row["time_includes_counters"] for row in rows}, {"0"})
+        radix = next(row for row in rows if row["algorithm"] == "radix")
+        self.assertEqual((radix["comparisons"], radix["movements"]), ("0", "800"))  # 4 passes, 2 copies each
+
     def test_unwritable_results_exit_nonzero(self):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
 

@@ -17,7 +17,7 @@ void run_std(Image arr[], int n, Metrics *metrics, Sorter sorter) {
   }
 
   sorter(arr, arr + n, [metrics](const Image &a, const Image &b) {
-    metrics->comparisons++;
+    COUNT(metrics->comparisons, 1);
     return a.size < b.size;
   });
 }

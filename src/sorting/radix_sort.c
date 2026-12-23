@@ -39,12 +39,12 @@ void radix_sort(Image arr[], int n, Image temp[], Metrics *metrics) {
     for (int i = n; i-- > 0;) {
       int digit = (radix_key(arr[i].size) >> shift) & 0xFF;
       temp[--count[digit]] = arr[i];
-      metrics->movements++;
+      COUNT(metrics->movements, 1);
     }
 
     for (int i = 0; i < n; i++) {
       arr[i] = temp[i];
-      metrics->movements++;
+      COUNT(metrics->movements, 1);
     }
   }
 }

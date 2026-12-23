@@ -144,6 +144,7 @@ static int run_size(const BenchmarkConfig *config,
                     DatasetType dataset_type,
                     const char *timestamp,
                     const ResultFiles *files) {
+  const SortAlgorithm *timed = get_uncounted_sort_algorithms(NULL);
   int repetitions = get_repetitions(config, n);
   const char *dataset_name = dataset_type_name(dataset_type);
   RunBuffers buffers;
@@ -191,7 +192,7 @@ static int run_size(const BenchmarkConfig *config,
 
         if (!results[a].skipped) {
           memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
-          algorithms[a].sort(work_array, n, temp_buffer, &discarded);
+          timed[a].sort(work_array, n, temp_buffer, &discarded);
         }
       }
     }
@@ -200,6 +201,7 @@ static int run_size(const BenchmarkConfig *config,
       Metrics metrics;
       double start;
       double end;
+      int valid;
 
       if (results[a].skipped) {
         write_skipped_run_row(files->runs,
@@ -216,10 +218,18 @@ static int run_size(const BenchmarkConfig *config,
       memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
 
       start = now_seconds();
-      algorithms[a].sort(work_array, n, temp_buffer, &metrics);
+      timed[a].sort(work_array, n, temp_buffer, &metrics);
       end = now_seconds();
+      valid = validate_sorted_images(base_dataset, work_array, n);
 
-      if (!validate_sorted_images(base_dataset, work_array, n)) {
+      /* Untimed second pass over the same input, only to count operations. */
+      if (valid) {
+        memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
+        algorithms[a].sort(work_array, n, temp_buffer, &metrics);
+        valid = validate_sorted_images(base_dataset, work_array, n);
+      }
+
+      if (!valid) {
         fprintf(stderr,
                 "Validation failed: %s (dataset=%s, n=%d, repetition=%d).\n",
                 algorithms[a].name,

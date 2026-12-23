@@ -180,7 +180,7 @@ void close_result_files(ResultFiles *files) {
 void write_result_headers(const ResultFiles *files) {
   fprintf(files->runs,
           "algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,"
-          "comparisons,swaps,movements,library_baseline\n");
+          "comparisons,swaps,movements,library_baseline,time_includes_counters\n");
   fprintf(files->summary,
           "algorithm,size,seed,dataset_type,timestamp,compiler,flags,repetitions,status,"
           "time_mean,time_median,time_stddev,time_min,time_max,average_comparisons,average_swaps,"
@@ -209,7 +209,7 @@ void write_run_row(FILE *file,
   fputc(',', file);
   write_csv_field(file, status);
   fprintf(file,
-          ",%.9f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d\n",
+          ",%.9f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,0\n",
           elapsed_seconds,
           metrics->comparisons,
           metrics->swaps,
@@ -236,7 +236,7 @@ void write_skipped_run_row(FILE *file,
   write_csv_field(file, COMPILATION_FLAGS);
   fputc(',', file);
   write_csv_field(file, status);
-  fprintf(file, ",NA,NA,NA,NA,%d\n", algorithm->is_library_baseline);
+  fprintf(file, ",NA,NA,NA,NA,%d,0\n", algorithm->is_library_baseline);
 }
 
 void write_summary_row(FILE *file,
