@@ -309,6 +309,7 @@ def load_run(path: Path) -> dict[str, Any]:
             skipped[key] = skipped.get(key, 0) + 1
 
     label = info.get("label") or (path.parent.name if path.is_file() and path.parent.name != "results" else path.name)
+    label = label or str(path)  # a relative path may have no directory name
     name = info.get("display_name") or label
     return {
         "path": str(path),

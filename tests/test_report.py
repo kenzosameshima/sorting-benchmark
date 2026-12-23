@@ -6,6 +6,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -221,6 +222,16 @@ class ReportTests(unittest.TestCase):
         run = write_run(self.tmp / "a", make_rows(), "a")
         payload = self.payload(run / "results" / "results.csv")
         self.assertEqual(len(payload["runs"]), 1)
+
+    def test_csv_in_the_current_directory_has_a_name(self) -> None:
+        run = write_run(self.tmp / "a", make_rows(), "a")
+        previous = os.getcwd()
+        os.chdir(run / "results")
+        try:
+            loaded = br.load_run(Path("results.csv"))
+        finally:
+            os.chdir(previous)  # before tearDown: Windows cannot delete the current directory
+        self.assertEqual(loaded["name"], "results.csv")
 
     def test_main_writes_html_and_markdown_with_lf_on_python_38(self) -> None:
         run = write_run(self.tmp / "a", make_rows(), "my-run")
