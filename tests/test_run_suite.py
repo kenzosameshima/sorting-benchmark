@@ -159,11 +159,12 @@ class MainTests(unittest.TestCase):
         self.build_dir.mkdir()
         self.binary = self.build_dir / ("benchmark.exe" if rs.IS_WINDOWS else "benchmark")
         self.binary.touch()
+        self.benchmark_code = "print('benchmark output')"
 
     def popen(self, command: list[str], *args, **kwargs):
         """Start real processes, except that the benchmark is a Python one-liner."""
         if command[0] == str(self.binary):
-            command = [sys.executable, "-c", "print('benchmark output')"]
+            command = [sys.executable, "-c", self.benchmark_code]
         return REAL_POPEN(command, *args, **kwargs)
 
     @staticmethod
@@ -191,6 +192,9 @@ class MainTests(unittest.TestCase):
     def run_main(self) -> dict:
         """Run main() successfully and return the run_info.json it wrote."""
         self.assertEqual(self.main("--label", "x", "--force"), 0)
+        return self.read_info()
+
+    def read_info(self) -> dict:
         return json.loads((self.tmp / "runs" / "x" / "run_info.json").read_text(encoding="utf-8"))
 
     def test_run_info_is_written_with_lf_on_python_38(self) -> None:
@@ -244,6 +248,38 @@ class MainTests(unittest.TestCase):
         results = self.tmp / "runs" / "x" / "results"
         results.mkdir(parents=True, exist_ok=True)
         (results / "results.csv").write_text("algorithm,size,rep\n" + rows, encoding="utf-8")
+
+    def test_each_process_runs_in_its_own_directory(self) -> None:
+        self.assertEqual(self.main("--label", "x", "--processes", "3"), 0)
+        run = self.tmp / "runs" / "x"
+        self.assertEqual(sorted(p.name for p in run.glob("process-*")), ["process-1", "process-2", "process-3"])
+        self.assertEqual(self.read_info()["processes"], 3)
+        self.assertEqual((run / "run.log").read_text(encoding="utf-8").count("benchmark output"), 3)
+
+    def test_single_process_writes_into_the_run_directory(self) -> None:
+        self.assertEqual(self.main("--label", "x", "--profile", "smoke"), 0)
+        self.assertEqual(list((self.tmp / "runs" / "x").glob("process-*")), [])
+
+    def test_failed_process_stops_the_run(self) -> None:
+        self.benchmark_code = "print('benchmark output'); raise SystemExit(4)"
+        self.assertEqual(self.main("--label", "x", "--processes", "3"), 4)
+        self.assertEqual(self.read_info()["exit_code"], 4)
+        self.assertEqual((self.tmp / "runs" / "x" / "run.log").read_text(encoding="utf-8").count("output"), 1)
+
+    def test_forced_run_leaves_no_results_of_earlier_processes(self) -> None:
+        run = self.tmp / "runs" / "x"
+        self.assertEqual(self.main("--label", "x", "--processes", "3"), 0)
+        results = run / "process-3" / "results"
+        results.mkdir()
+        (results / "results.csv").write_text("algorithm\nquick\n", encoding="utf-8")
+        self.assertEqual(self.main("--label", "x", "--processes", "2"), 2)
+        self.assertTrue((results / "results.csv").exists())
+        self.assertEqual(self.main("--label", "x", "--processes", "2", "--force"), 0)
+        self.assertFalse((run / "process-3").exists())
+
+    def test_process_count_below_one_is_rejected(self) -> None:
+        self.assertEqual(self.main("--label", "x", "--processes", "0"), 2)
+        self.assertIn("--processes", self.stderr.getvalue())
 
     def test_run_directory_without_results_is_reused(self) -> None:
         # What a run with a mistyped --sizes leaves behind.

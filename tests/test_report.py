@@ -49,6 +49,14 @@ def write_run(
     return directory
 
 
+def write_processes(directory: Path, processes: list[list[dict]], **options) -> Path:
+    """A run made of several processes, each with its own results.csv."""
+    for number, rows in enumerate(processes, start=1):
+        write_run(directory / f"process-{number}", rows, **options)
+        (directory / f"process-{number}" / "run_info.json").replace(directory / "run_info.json")
+    return directory
+
+
 def make_rows(scale: float = 1.0, comparisons_shift: int = 0) -> list[dict]:
     rows = []
     for algorithm, base in (("quick", 1.0), ("bubble", 4.0)):
@@ -127,8 +135,78 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(check["compared"], 12)
         ratio = payload["cross"]["0>1"]["quick|random|100"]
         self.assertAlmostEqual(ratio["ratio"], 2.0, places=6)
-        self.assertTrue(ratio["significant"])  # CI of a pure 2x scaling excludes 1
         self.assertTrue(ratio["counters_equal"])
+
+    def compare_scales(self, scales_a: list[float], scales_b: list[float]) -> dict:
+        """Compare quick in two runs whose processes ran at the given speeds."""
+        a = write_processes(self.tmp / "a", [make_rows(s) for s in scales_a], label="a")
+        b = write_processes(self.tmp / "b", [make_rows(s) for s in scales_b], label="b")
+        payload = self.payload(a, b)
+        self.assertEqual(payload["counter_checks"][0]["status"], "OK")
+        return payload["cross"]["0>1"]["quick|random|100"]
+
+    def test_interval_comes_from_the_variation_between_processes(self) -> None:
+        ratio = self.compare_scales([1.0, 1.1, 1.21], [2.0, 2.2, 2.42])
+        # Worked by hand: 2 * exp(-+ 2.776 * ln(1.1) * sqrt(2/3)), with 4 degrees of freedom.
+        self.assertAlmostEqual(ratio["ratio"], 2.0, places=6)
+        self.assertAlmostEqual(ratio["lo"], 1.611, places=3)
+        self.assertAlmostEqual(ratio["hi"], 2.482, places=3)
+        self.assertTrue(ratio["different"])
+
+    def test_difference_within_process_variation_is_not_reported(self) -> None:
+        # Repetitions inside each process are tight, so resampling them alone would call this a difference.
+        ratio = self.compare_scales([1.0, 1.2, 0.9], [1.15, 1.25, 1.1])
+        self.assertGreater(ratio["ratio"], 1.1)
+        self.assertFalse(ratio["different"])
+
+    def test_consistent_but_tiny_difference_is_not_reported(self) -> None:
+        ratio = self.compare_scales([1.0, 1.0, 1.0], [1.03, 1.03, 1.03])
+        self.assertGreater(ratio["lo"], 1.0)
+        self.assertFalse(ratio["different"])
+
+    def test_too_few_processes_give_a_ratio_without_an_interval(self) -> None:
+        ratio = self.compare_scales([1.0, 1.0], [2.0, 2.0, 2.0])
+        self.assertAlmostEqual(ratio["ratio"], 2.0, places=6)
+        self.assertIsNone(ratio["lo"])
+        self.assertFalse(ratio["different"])
+
+    def test_counters_that_differ_between_processes_fail_the_gate(self) -> None:
+        run = write_processes(self.tmp / "a", [make_rows(), make_rows(comparisons_shift=1)])
+        code, errors = self.run_main(str(run), "--fail-on-mismatch")
+        self.assertEqual(code, 3)
+        self.assertIn("bubble|random|100 rep 1: (1001, 10, 30) vs (1002, 10, 30)", errors)
+
+    def test_repetition_missing_from_one_process_is_not_covered(self) -> None:
+        a = write_processes(self.tmp / "a", [make_rows(), make_rows()], label="a")
+        b = write_processes(self.tmp / "b", [make_rows(), make_rows()[:-1]], label="b")
+        check = self.payload(a, b)["counter_checks"][0]
+        self.assertEqual(check["status"], "INCOMPLETE")
+        self.assertIn("bubble|random|100: repetitions 6", check["examples"][0])
+
+    def test_process_count_other_than_recorded_is_a_warning(self) -> None:
+        run = write_processes(self.tmp / "a", [make_rows(), make_rows()], info={"processes": 5})
+        self.assertIn("2 of 5 processes", " ".join(self.payload(run)["runs"][0]["warnings"]))
+
+    def test_results_of_one_and_of_several_processes_together_are_rejected(self) -> None:
+        run = write_processes(self.tmp / "a", [make_rows()])
+        write_run(run, make_rows())
+        self.assert_rejected(run, "process-")
+
+    def test_speed_change_between_processes_is_a_warning(self) -> None:
+        steady = write_processes(self.tmp / "a", [make_rows(s) for s in (1.0, 1.02, 1.01)], label="a")
+        drifting = write_processes(self.tmp / "b", [make_rows(s) for s in (1.0, 1.25, 1.0)], label="b")
+        warnings = [" ".join(run["warnings"]) for run in self.payload(steady, drifting)["runs"]]
+        self.assertNotIn("speed", warnings[0])
+        self.assertIn("speed changed by 25%", warnings[1])
+
+    def test_times_that_include_counters_are_not_mixed_silently(self) -> None:
+        header = HEADER + ["time_includes_counters"]
+        old = write_run(self.tmp / "a", make_rows(), "a")
+        new = write_run(self.tmp / "b", [{**r, "time_includes_counters": "0"} for r in make_rows()], "b", header=header)
+        payload = self.payload(old, new)
+        self.assertIn("include the operation counters", " ".join(payload["runs"][0]["warnings"]))
+        self.assertNotIn("include the operation counters", " ".join(payload["runs"][1]["warnings"]))
+        self.assertIn("time ratios", " ".join(payload["warnings"]))
 
     def test_zero_times_give_no_ratio_but_counters_are_still_checked(self) -> None:
         # A coarse timer (1 us on macOS) records 0 for very fast cells.
@@ -141,7 +219,7 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(ratio["ratio"])
         self.assertIsNone(ratio["lo"])
         self.assertIsNone(ratio["hi"])
-        self.assertFalse(ratio["significant"])
+        self.assertFalse(ratio["different"])
 
     def test_counter_divergence_is_reported(self) -> None:
         a = write_run(self.tmp / "a", make_rows(), "a")

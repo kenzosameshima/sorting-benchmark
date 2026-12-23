@@ -165,14 +165,19 @@ summary { cursor: pointer; font-weight: 600; }
   <details open>
     <summary>Methodology and known limitations</summary>
     <ul id="notes">
-      <li><b>Times include instrumentation.</b> The comparison/swap/movement counters run inside the timed region, so measured times are
-        higher than the pure algorithm. The overhead varies by algorithm, compiler and machine: it can reach about 2× (seen for quick sort on one machine)
-        and can change which algorithm looks faster.
-        Prefer the counters for machine-independent comparisons and use times mainly for shapes and trends.</li>
-      <li><b>Statistics</b> are recomputed from the per-repetition CSV: sample standard deviation, Student-t 95% CI of the mean,
-        and bootstrap 95% CIs (1000 resamples, fixed seed) for ratios of medians. <code>summary.csv</code> reports a population standard deviation and is not used.</li>
+      <li><b>Times exclude the counters.</b> The sorts are compiled twice from the same code: the build without operation counters is timed, and the
+        other one counts in a separate, untimed pass over the same input. Runs made by earlier versions timed both together, which slowed each algorithm
+        by a different amount; they carry a warning and their times are not comparable with newer ones.</li>
+      <li><b>Processes and repetitions.</b> Two processes of the same program differ in speed because of memory layout and machine state, and repeating
+        inside one process does not show that. A run therefore starts the benchmark several times, and with at least 3 processes the 95% intervals of
+        means and ratios are Student-t intervals over one value per process. With fewer, intervals inside a run cover only the variation
+        between repetitions, and ratios between runs have no interval.</li>
+      <li><b>When two runs differ.</b> A time ratio is marked only when its 95% interval excludes 1× and it is at least 5% away from 1×.
+        With hundreds of cells, a few marks can still be chance: look for a pattern across sizes or datasets. If the machine as a whole was
+        slower during one of the runs (load, heat, power management), the marks show that and not a difference between the programs. Repeat both runs, alternating them, to tell.</li>
+      <li><b>Statistics</b> are recomputed from the per-repetition CSV. <code>summary.csv</code> covers one process, reports a population standard deviation and is not used.</li>
       <li><b>Paired ratios.</b> Every algorithm sorts a copy of the same dataset in each repetition, so ratios against the baseline are computed per repetition.</li>
-      <li><b>Counters are deterministic.</b> With the same seed they must be identical on every OS and compiler; any difference is a bug, not noise.</li>
+      <li><b>Counters are deterministic.</b> With the same seed they must be identical in every process and on every OS and compiler; any difference is a bug, not noise.</li>
       <li><b>Cross-OS time ratios</b> also mix compiler and libc differences unless both runs use the same compiler. WSL2 runs inside a VM.</li>
       <li><b>Quality flags.</b> <i>noisy</i>: CV above the threshold; <i>cold start</i>: first repetition much slower than the rest (despite the untimed warm-up pass);
         <i>few reps</i>: too few repetitions for a reliable CI.</li>
@@ -251,7 +256,7 @@ const METRICS = {
     get: (c) => ({ v: c.median / c.size * 1e9, lo: c.q1 / c.size * 1e9, hi: c.q3 / c.size * 1e9 }) },
   ns_per_nlogn: { label: "Time ÷ (n·log₂n) (median)", fmt: fmtNs, bars: "interquartile range (Q1–Q3)",
     get: (c) => { const d = c.size * Math.log2(c.size); return { v: c.median / d * 1e9, lo: c.q1 / d * 1e9, hi: c.q3 / d * 1e9 }; } },
-  vs_baseline: { label: () => `Time relative to ${DATA.baseline} (paired median ratio)`, fmt: fmtRatio, bars: "bootstrap 95% CI",
+  vs_baseline: { label: () => `Time relative to ${DATA.baseline} (paired median ratio)`, fmt: fmtRatio, bars: "95% CI",
     get: (c) => (c.vs_baseline ? { v: c.vs_baseline.ratio, lo: c.vs_baseline.lo, hi: c.vs_baseline.hi } : null) },
   comparisons: { label: "Comparisons (mean)", fmt: fmtCount, bars: null, get: (c) => ({ v: c.comparisons }) },
   swaps: { label: "Swaps (mean)", fmt: fmtCount, bars: null, internal: true, get: (c) => ({ v: c.swaps }) },
@@ -291,6 +296,7 @@ function renderRuns() {
       ["Pinning", pin.cpu !== undefined ? (pin.cpu === null ? "none" : `CPU ${pin.cpu} — ${pin.reason}`) : null],
       ["Priority", info.priority],
       ["Power", sys.power ? Object.values(sys.power)[0] : null],
+      ["Processes", run.processes],
       ["Seed", run.csv.seed],
       ["Command", info.benchmark_args ? "benchmark " + info.benchmark_args.join(" ") : null],
       ["Started", info.started_at ? `${info.started_at} (${info.duration_seconds}s)` : null],
@@ -327,6 +333,8 @@ function renderChecks() {
   }
   for (const run of DATA.runs) {
     if (run.invalid_rows) add("fail", `${run.name}: ${run.invalid_rows} repetition(s) produced an unsorted result or a corrupted permutation (INVALID).`);
+    const divergent = run.counter_divergence || [];
+    if (divergent.length) add("fail", `${run.name}: counters differ between processes in ${divergent.length} repetition(s)`, divergent.slice(0, 5).join(" · "));
     if (!measured(run)) add("note", `${run.name}: there are no measurements in this run.`);
   }
   if (DATA.runs.some(measured) && DATA.runs.every((r) => !r.invalid_rows)) add("ok", "Every measured repetition passed validation (sorted output and id permutation).");
@@ -671,18 +679,18 @@ function renderCross() {
         if (!c || c.ratio === null) return h("td", { class: "nosig", style: border, text: "–" });
         const magnitude = Math.min(1, Math.abs(Math.log2(c.ratio)));
         const rgb = c.ratio < 1 ? "var(--faster)" : "var(--slower)";
-        const ci = c.lo !== null ? ` (95% CI ${nice3(c.lo)}–${nice3(c.hi)})` : " (too few repetitions for a CI)";
+        const ci = c.lo !== null ? ` (95% CI ${nice3(c.lo)}–${nice3(c.hi)})` : ` (a CI needs ${DATA.thresholds.min_processes} processes per run)`;
         return h("td", {
-          class: c.significant ? "sig" : "nosig",
+          class: c.different ? "sig" : "nosig",
           style: `${border}background:rgba(${rgb},${(magnitude * 0.55).toFixed(2)})`,
-          title: `${alg} · ${ds} · n=${size}: ${nice3(c.ratio)}×${ci}${c.significant ? " — significant" : " — not distinguishable from 1×"}` +
+          title: `${alg} · ${ds} · n=${size}: ${nice3(c.ratio)}×${ci}${c.different ? " — differs" : " — no clear difference"}` +
             (c.counters_equal === false ? " — COUNTERS DIFFER" : ""),
         }, fmtRatio(c.ratio), state.ci ? h("span", { class: "range", text: c.lo !== null ? `${nice3(c.lo)}–${nice3(c.hi)}` : "no CI" }) : null, c.counters_equal === false ? h("span", { class: "flag fail", text: "✗" }) : null);
       }))));
     root.append(
       h("h3", {}, `${other.name} ÷ ${DATA.runs[ref].name}`),
       h("div", { class: "tablewrap", tabindex: 0, role: "region", "aria-label": `${other.name} ÷ ${DATA.runs[ref].name}` }, h("table", {}, h("thead", {}, head1, head2), h("tbody", {}, body))),
-      h("p", { class: "hint", text: "Ratio of median times (values below 1× mean the run named first is faster). Bold with outline: the bootstrap 95% CI excludes 1×. Muted: not distinguishable from noise. Shading saturates at 2× / 0.5×. ✗: operation counters differ between the runs." }));
+      h("p", { class: "hint", text: "Ratio of the typical process median (values below 1× mean the run named first is faster). Bold with outline: the 95% CI between processes excludes 1× and the ratio is at least 5% away from it. Muted: no clear difference. Shading saturates at 2× / 0.5×. ✗: operation counters differ between the runs." }));
   }
 }
 
