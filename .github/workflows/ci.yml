@@ -211,8 +211,8 @@ jobs:
           path: runs/${{ matrix.name }}
           if-no-files-found: error
 
-  # Cross-platform report. Fails if operation counters differ between OSes or
-  # any repetition was INVALID.
+  # Cross-platform report. Fails if operation counters differ between OSes, the
+  # runs do not cover the same cells or any repetition was INVALID.
   compare:
     name: compare-platforms
     needs: benchmark
@@ -255,5 +255,5 @@ jobs:
       - name: Fail on counter mismatch
         if: steps.report.outcome == 'failure'
         run: |
-          echo "Operation counters differ across platforms or a repetition was INVALID." >&2
+          echo "Operation counters differ across platforms, a run is incomplete or a repetition was INVALID." >&2
           exit 1

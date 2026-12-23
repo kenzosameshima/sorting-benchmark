@@ -108,7 +108,9 @@ results stay comparable with earlier runs.
 
 The operation counters are deterministic: with the same seed they must be identical
 on every OS and compiler. The report checks this and `build_report.py
---fail-on-mismatch` exits with status 3 otherwise (this is what CI uses).
+--fail-on-mismatch` exits with status 3 otherwise (this is what CI uses). It also exits
+with 3 when nothing could be compared, or when a cell (algorithm, dataset, size) or a
+repetition was measured in only one of the runs; library baselines are exempt.
 
 Known limitations of the time measurements (also stated in the report):
 

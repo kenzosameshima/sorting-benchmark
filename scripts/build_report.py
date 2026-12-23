@@ -62,6 +62,7 @@ BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
 FIRST_REP_WARN = 1.30  # rep1 / median(rest) above which a cold start is flagged
 MIN_REPS_WARN = 10
+MAX_EXAMPLES = 5  # differences spelled out per counter check
 
 
 # ---------------------------------------------------------------------------
@@ -292,7 +293,7 @@ def compare_runs(
             compared += len(shared)
             bad = [r for r in shared if a["_counters"][r] != b["_counters"][r]]
             mismatches += len(bad)
-            if bad and len(examples) < 5:
+            if bad and len(examples) < MAX_EXAMPLES:
                 examples.append(f"{key} rep {bad[0]}: {a['_counters'][bad[0]]} vs {b['_counters'][bad[0]]}")
         ratios[key] = {
             "ratio": ratio,
@@ -302,6 +303,26 @@ def compare_runs(
             "counters_equal": equal,
         }
     return {"cells": ratios, "counter_rows_compared": compared, "counter_mismatches": mismatches, "examples": examples}
+
+
+def compare_coverage(a: dict[str, Any], b: dict[str, Any], library_baselines: set[str]) -> tuple[list[str], list[str]]:
+    """Return (ids of cells in only one run, one note per shared cell whose repetitions differ).
+
+    A cell measured in one run and skipped in the other is in only one run; a cell skipped in both is not
+    missing. Library baselines are left out, as in the counter check.
+    """
+    missing, notes = [], []
+    known_a, known_b = (set(run["rows"]) | set(run["skipped"]) | set(run["invalid"]) for run in (a, b))
+    for key in sorted(known_a | known_b):
+        if key[0] in library_baselines:
+            continue
+        reps_a, reps_b = set(a["rows"].get(key, ())), set(b["rows"].get(key, ()))
+        if key not in known_a or key not in known_b or bool(reps_a) != bool(reps_b):
+            missing.append(cell_id(*key))
+        elif reps_a != reps_b:
+            reps = ", ".join(str(rep) for rep in sorted(reps_a ^ reps_b))
+            notes.append(f"{cell_id(*key)}: repetitions {reps} in only one run")
+    return missing, notes
 
 
 def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[str]:
@@ -360,18 +381,26 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
         for j in range(len(runs)):
             if i == j:
                 continue
-            result = compare_runs(
-                aggregated[i], aggregated[j], rng, runs[i]["library_baselines"] | runs[j]["library_baselines"]
-            )
+            library_baselines = runs[i]["library_baselines"] | runs[j]["library_baselines"]
+            result = compare_runs(aggregated[i], aggregated[j], rng, library_baselines)
             cross[f"{i}>{j}"] = result["cells"]
             if i < j:
+                missing, rep_notes = compare_coverage(runs[i], runs[j], library_baselines)
+                if result["counter_mismatches"]:
+                    status = "MISMATCH"
+                elif missing or rep_notes or not result["counter_rows_compared"]:
+                    status = "INCOMPLETE"
+                else:
+                    status = "OK"
                 counter_checks.append(
                     {
                         "a": i,
                         "b": j,
+                        "status": status,
                         "compared": result["counter_rows_compared"],
                         "mismatches": result["counter_mismatches"],
-                        "examples": result["examples"],
+                        "missing": missing,
+                        "examples": result["examples"] + rep_notes[:MAX_EXAMPLES],
                     }
                 )
 
@@ -435,6 +464,18 @@ def _escape(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
+def check_details(check: dict[str, Any]) -> list[str]:
+    """Explain a counter check that is not OK, one line per difference."""
+    details = list(check["examples"])
+    if check["missing"]:
+        shown = ", ".join(check["missing"][:20])
+        more = len(check["missing"]) - 20
+        details.append(
+            f"{len(check['missing'])} cell(s) in only one run: {shown}" + (f" and {more} more" if more > 0 else "")
+        )
+    return details
+
+
 def render_markdown(payload: dict[str, Any]) -> str:
     lines = [
         f"## {payload['title']}",
@@ -457,11 +498,10 @@ def render_markdown(payload: dict[str, Any]) -> str:
         lines.append("- Single run: no cross-platform counter check.")
     for check in payload["counter_checks"]:
         a, b = payload["runs"][check["a"]]["name"], payload["runs"][check["b"]]["name"]
-        status = "OK" if check["mismatches"] == 0 and check["compared"] > 0 else "MISMATCH"
         lines.append(
-            f"- **{status}** counters `{a}` vs `{b}`: {check['compared']} repetitions compared, {check['mismatches']} mismatches"
+            f"- **{check['status']}** counters `{a}` vs `{b}`: {check['compared']} repetitions compared, {check['mismatches']} mismatches"
         )
-        lines += [f"  - {example}" for example in check["examples"]]
+        lines += [f"  - {example}" for example in check_details(check)]
     for run in payload["runs"]:
         if run["invalid_rows"]:
             lines.append(f"- **INVALID** rows in `{run['name']}`: {run['invalid_rows']}")
@@ -516,7 +556,8 @@ def main() -> int:
     parser.add_argument(
         "--fail-on-mismatch",
         action="store_true",
-        help="exit with status 3 if counters differ across runs or any repetition was INVALID",
+        help="exit with status 3 if counters differ across runs, if the runs do not cover the same cells and "
+        "repetitions, or if any repetition was INVALID",
     )
     args = parser.parse_args()
 
@@ -529,14 +570,17 @@ def main() -> int:
         write_output(args.markdown, render_markdown(payload))
         print(f"markdown written: {args.markdown}")
 
-    problems = any(c["mismatches"] for c in payload["counter_checks"]) or any(
-        r["invalid_rows"] for r in payload["runs"]
-    )
-    for check in payload["counter_checks"]:
-        if check["mismatches"]:
-            print(f"COUNTER MISMATCH: {check['mismatches']} of {check['compared']} repetitions differ", file=sys.stderr)
-            for example in check["examples"]:
-                print(f"  {example}", file=sys.stderr)
+    failed_checks = [c for c in payload["counter_checks"] if c["status"] != "OK"]
+    problems = failed_checks or any(r["invalid_rows"] for r in payload["runs"])
+    for check in failed_checks:
+        a, b = (payload["runs"][check[side]]["name"] for side in ("a", "b"))
+        print(
+            f"COUNTER CHECK {check['status']}: {a} vs {b}: {check['mismatches']} of {check['compared']} "
+            "compared repetitions differ",
+            file=sys.stderr,
+        )
+        for detail in check_details(check):
+            print(f"  {detail}", file=sys.stderr)
     if problems and args.fail_on_mismatch:
         return 3
     return 0
