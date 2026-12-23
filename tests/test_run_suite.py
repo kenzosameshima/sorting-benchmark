@@ -181,8 +181,38 @@ class MainTests(unittest.TestCase):
                 self.run_main()
                 self.assertEqual("warning" in self.stderr.getvalue(), mixed)
 
+    def write_results(self, rows: str) -> None:
+        results = self.tmp / "runs" / "x" / "results"
+        results.mkdir(parents=True, exist_ok=True)
+        (results / "results.csv").write_text("algorithm,size,rep\n" + rows, encoding="utf-8")
+
+    def test_run_directory_without_results_is_reused(self) -> None:
+        # What a run with a mistyped --sizes leaves behind.
+        self.assertEqual(self.main("--label", "x"), 0)
+        self.assertEqual(self.main("--label", "x"), 0)
+        self.write_results("")
+        self.assertEqual(self.main("--label", "x"), 0)
+
+    def test_directory_with_unrelated_files_is_not_used(self) -> None:
+        (self.tmp / "runs" / "x").mkdir(parents=True)
+        (self.tmp / "runs" / "x" / "notes.txt").touch()
+        self.assertEqual(self.main("--label", "x"), 2)
+
+    def test_file_in_place_of_the_run_directory_is_an_error(self) -> None:
+        (self.tmp / "runs").mkdir()
+        (self.tmp / "runs" / "x").write_text("a file", encoding="utf-8")
+        for options in ((), ("--force",)):
+            with self.subTest(options=options):
+                self.assertEqual(self.main("--label", "x", *options), 2)
+                self.assertIn("not a directory", self.stderr.getvalue())
+
+    def test_failed_report_is_a_one_line_error(self) -> None:
+        self.assertEqual(self.main("--label", "x", "--report"), 1)  # the fake benchmark writes no results.csv
+        self.assertRegex(self.stderr.getvalue(), r"^\[run_suite\] report failed.*\n$")
+
     def test_existing_run_is_kept_unless_forced(self) -> None:
         self.assertEqual(self.main("--label", "x"), 0)
+        self.write_results("quick,100,1\n")
         info = self.tmp / "runs" / "x" / "run_info.json"
         info.write_text("precious", encoding="utf-8")
         with mock.patch.object(rs, "build") as build:

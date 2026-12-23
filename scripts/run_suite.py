@@ -407,7 +407,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--dataset", help="dataset type, as in benchmark --dataset")
     p.add_argument("--skip-quadratic-after", type=int, dest="skip_quadratic_after")
     p.add_argument("--label", help="run directory name under --out (default: OS, compiler and time)")
-    p.add_argument("--force", action="store_true", help="write into the run directory even if it is not empty")
+    p.add_argument("--force", action="store_true", help="write into the run directory even if it already holds a run")
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "runs")
     p.add_argument("--build-dir", type=Path)
     p.add_argument("--cc", help="C compiler (default: $CC, then gcc, then clang)")
@@ -421,9 +421,29 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
+def holds_data(run_dir: Path) -> bool:
+    """Whether run_dir holds anything worth keeping: a result row, or a file this script does not write.
+
+    A run that failed at once leaves only a log, run_info.json and at most a header in the CSV files.
+    """
+    written = {"run.log", "run_info.json", "report.html", "results", "results/results.csv", "results/summary.csv"}
+    if any(path.relative_to(run_dir).as_posix() not in written for path in run_dir.rglob("*")):
+        return True
+    results = run_dir / "results" / "results.csv"
+    if not results.exists():
+        return False
+    with results.open(encoding="utf-8", errors="replace") as handle:
+        return sum(1 for _ in handle) > 1
+
+
 def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
     """Whether results may be written to run_dir; explain on stderr when not."""
-    if force or not run_dir.exists() or (run_dir.is_dir() and not any(run_dir.iterdir())):
+    if not run_dir.exists():
+        return True
+    if not run_dir.is_dir():
+        print(f"[run_suite] {run_dir} is not a directory. Choose another --label.", file=sys.stderr)
+        return False
+    if force or not holds_data(run_dir):
         return True
     print(
         f"[run_suite] {run_dir} already holds a run. Choose another --label, or pass --force to overwrite it.",
@@ -588,7 +608,10 @@ def main() -> int:
     if args.report:
         report = PROJECT_ROOT / "scripts" / "build_report.py"
         out = run_dir / "report.html"
-        subprocess.run([sys.executable, str(report), str(run_dir), "--output", str(out)], check=True)
+        status = subprocess.run([sys.executable, str(report), str(run_dir), "--output", str(out)], check=False)
+        if status.returncode != 0:
+            print(f"[run_suite] report failed with code {status.returncode}; the results are kept", file=sys.stderr)
+            return 1
         log(f"report: {out}")
     return 0
 

@@ -70,7 +70,8 @@ Profiles: `smoke` (CI), `quick` (sizes 100..10000, 15 reps), `academic`
 - `run.log`, and `report.html` when `--report` is given
 
 The default label is the OS, the compiler and the start time. With `--label NAME` the
-script refuses to write into a run directory that is not empty, unless `--force` is given.
+script refuses to write into a directory that already holds results or other files, unless
+`--force` is given. What a run that failed before measuring left behind can be reused.
 
 `--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
 `--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
