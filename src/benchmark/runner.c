@@ -20,6 +20,23 @@
 #include "statistics.h"
 #include "validation.h"
 
+/* Sizes below BATCH_MAX_SIZE are timed in batches of about BATCH_ELEMENTS elements (32 KiB). */
+#define BATCH_MAX_SIZE 1000
+#define BATCH_ELEMENTS 4096
+#define BATCH_SEED_MASK 0x9E3779B9U
+#define CLOCK_STEP_SAMPLES 1000
+
+/*
+ * A short sort takes less than a few steps of the clock (100 ns on Windows), so
+ * several are timed together and the time is divided by their number. It only
+ * depends on n: every algorithm and machine measures the same work. Larger
+ * inputs are timed one by one, because an average hides an unusually slow sort
+ * that the median over the repetitions would leave out.
+ */
+static int get_batch_size(int n) {
+  return n < BATCH_MAX_SIZE ? BATCH_ELEMENTS / n : 1;
+}
+
 static int get_repetitions_for_size(int n) {
   if (n <= 1000) {
     return 30;
@@ -66,6 +83,27 @@ static double now_seconds(void) {
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec + (double)ts.tv_nsec / 1000000000.0;
 #endif
+}
+
+/* Smallest difference seen between two clock readings that are not equal. */
+static double measure_clock_step(void) {
+  double step = 0.0;
+  double previous = now_seconds();
+  int samples = 0;
+
+  while (samples < CLOCK_STEP_SAMPLES) {
+    double current = now_seconds();
+
+    if (current > previous) {
+      if (samples == 0 || current - previous < step) {
+        step = current - previous;
+      }
+      samples++;
+    }
+    previous = current;
+  }
+
+  return step;
 }
 
 static int checked_mul_size(size_t a, size_t b, size_t *out) {
@@ -116,8 +154,10 @@ static void free_run_buffers(const RunBuffers *buffers, int algorithm_count) {
 }
 
 static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n, int repetitions) {
-  buffers->base_dataset = checked_malloc_array((size_t)n, sizeof(Image));
-  buffers->work_array = checked_malloc_array((size_t)n, sizeof(Image));
+  size_t batch_elements = (size_t)get_batch_size(n) * (size_t)n;
+
+  buffers->base_dataset = checked_malloc_array(batch_elements, sizeof(Image));
+  buffers->work_array = checked_malloc_array(batch_elements, sizeof(Image));
   buffers->temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
   buffers->results = checked_malloc_array((size_t)algorithm_count, sizeof(*buffers->results));
 
@@ -137,15 +177,42 @@ static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n,
   return 1;
 }
 
+/* Sorts each input of the batch once and returns the average time of one sort. */
+static double time_batch(const SortAlgorithm *algorithm, Image inputs[], int n, int batch_size, Image temp_buffer[]) {
+  Metrics unused;
+  double start = now_seconds();
+
+  for (int i = 0; i < batch_size; i++) {
+    algorithm->sort(inputs + (size_t)i * (size_t)n, n, temp_buffer, &unused);
+  }
+
+  return (now_seconds() - start) / (double)batch_size;
+}
+
+static int validate_batch(const Image original[], const Image sorted[], int n, int batch_size) {
+  for (int i = 0; i < batch_size; i++) {
+    size_t offset = (size_t)i * (size_t)n;
+
+    if (!validate_sorted_images(original + offset, sorted + offset, n)) {
+      return 0;
+    }
+  }
+
+  return 1;
+}
+
 static int run_size(const BenchmarkConfig *config,
                     const SortAlgorithm algorithms[],
                     int algorithm_count,
                     int n,
                     DatasetType dataset_type,
                     const char *timestamp,
+                    double clock_step,
                     const ResultFiles *files) {
   const SortAlgorithm *timed = get_uncounted_sort_algorithms(NULL);
   int repetitions = get_repetitions(config, n);
+  int batch_size = get_batch_size(n);
+  size_t batch_bytes = (size_t)batch_size * (size_t)n * sizeof(Image);
   const char *dataset_name = dataset_type_name(dataset_type);
   RunBuffers buffers;
   Image *base_dataset;
@@ -153,6 +220,7 @@ static int run_size(const BenchmarkConfig *config,
   Image *temp_buffer;
   AlgorithmResult *results;
   Rng rng;
+  Rng batch_rng;
   int ok = 1;
 
   if (!allocate_run_buffers(&buffers, algorithm_count, n, repetitions)) {
@@ -177,30 +245,35 @@ static int run_size(const BenchmarkConfig *config,
 
   /* Seeded per (dataset, size): the input never depends on what ran before. */
   rng_seed(&rng, config->seed);
+  /* The other inputs of a batch have their own sequence, so the first one of
+   * each repetition, which is dumped and counted, does not depend on them. */
+  rng_seed(&batch_rng, config->seed ^ BATCH_SEED_MASK);
 
   for (int rep = 0; rep < repetitions; rep++) {
+    /* All inputs of a batch differ: the branch predictor would learn a repeated
+     * one, which made some sorts look up to five times faster. */
     generate_images(base_dataset, n, &rng, dataset_type);
+    for (int i = 1; i < batch_size; i++) {
+      generate_images(base_dataset + (size_t)i * (size_t)n, n, &batch_rng, dataset_type);
+    }
 
     if (rep == 0 && config->dump_dir) {
       ok &= write_dataset_csv(config->dump_dir, dataset_name, n, base_dataset);
     }
 
-    /* Untimed warm-up on the first input, so repetition 1 does not run cold. */
+    /* Untimed warm-up on the first inputs, so repetition 1 does not run cold. */
     if (rep == 0) {
       for (int a = 0; a < algorithm_count; a++) {
-        Metrics discarded;
-
         if (!results[a].skipped) {
-          memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
-          timed[a].sort(work_array, n, temp_buffer, &discarded);
+          memcpy(work_array, base_dataset, batch_bytes);
+          (void)time_batch(&timed[a], work_array, n, batch_size, temp_buffer);
         }
       }
     }
 
     for (int a = 0; a < algorithm_count; a++) {
       Metrics metrics;
-      double start;
-      double end;
+      double elapsed;
       int valid;
 
       if (results[a].skipped) {
@@ -215,14 +288,11 @@ static int run_size(const BenchmarkConfig *config,
         continue;
       }
 
-      memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
+      memcpy(work_array, base_dataset, batch_bytes);
+      elapsed = time_batch(&timed[a], work_array, n, batch_size, temp_buffer);
+      valid = validate_batch(base_dataset, work_array, n, batch_size);
 
-      start = now_seconds();
-      timed[a].sort(work_array, n, temp_buffer, &metrics);
-      end = now_seconds();
-      valid = validate_sorted_images(base_dataset, work_array, n);
-
-      /* Untimed second pass over the same input, only to count operations. */
+      /* Untimed second pass over the first input, only to count operations. */
       if (valid) {
         memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
         algorithms[a].sort(work_array, n, temp_buffer, &metrics);
@@ -258,10 +328,12 @@ static int run_size(const BenchmarkConfig *config,
                     dataset_name,
                     timestamp,
                     "OK",
-                    end - start,
+                    elapsed,
+                    batch_size,
+                    clock_step,
                     &metrics);
 
-      results[a].times[results[a].runs] = end - start;
+      results[a].times[results[a].runs] = elapsed;
       results[a].comparisons += metrics.comparisons;
       results[a].swaps += metrics.swaps;
       results[a].movements += metrics.movements;
@@ -343,6 +415,7 @@ int run_experiments(const BenchmarkConfig *config) {
   const SortAlgorithm *algorithms = get_sort_algorithms(&algorithm_count_size);
   int algorithm_count;
   char timestamp[32];
+  double clock_step;
   ResultFiles files;
   int ok = 1;
 
@@ -358,6 +431,7 @@ int run_experiments(const BenchmarkConfig *config) {
   }
 
   format_timestamp(timestamp, sizeof(timestamp));
+  clock_step = measure_clock_step();
   write_result_headers(&files);
 
   for (int d = 0; d < dataset_count; d++) {
@@ -368,7 +442,7 @@ int run_experiments(const BenchmarkConfig *config) {
         continue;
       }
 
-      ok &= run_size(config, algorithms, algorithm_count, n, datasets[d], timestamp, &files);
+      ok &= run_size(config, algorithms, algorithm_count, n, datasets[d], timestamp, clock_step, &files);
     }
   }
 
