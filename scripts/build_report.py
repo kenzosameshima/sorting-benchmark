@@ -108,8 +108,9 @@ MIN_REPS_WARN = 10
 MIN_PROCESSES = 3  # per run, to estimate how much processes differ
 MIN_EFFECT = 0.05  # smaller time differences between runs are never called a difference
 SPEED_WARN = 0.10  # speed range between the processes of a run above which a machine change is flagged
-# The benchmark writes times with nine decimals. Values outside this range are corrupt and could overflow a ratio.
-MIN_SECONDS, MAX_SECONDS = 1e-9, 1e9
+MIN_CLOCK_STEPS = 20  # a time that covers fewer steps of the clock is flagged: one step is then over 5% of it
+# The benchmark writes times with twelve decimals. Values outside this range are corrupt and could overflow a ratio.
+MIN_SECONDS, MAX_SECONDS = 1e-12, 1e9
 COUNTERS = ("comparisons", "swaps", "movements")
 MAX_EXAMPLES = 5  # differences spelled out per counter check
 
@@ -285,7 +286,7 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
                 raise ValueError(f"missing column(s): {', '.join(missing)}")
             for record in reader:
                 line = reader.line_num
-                if any(record[column] is None for column in REQUIRED_COLUMNS):
+                if any(record[column] is None for column in reader.fieldnames or ()):
                     raise ValueError("incomplete row")
                 for column in ("algorithm", "dataset_type"):
                     if not record[column] or "|" in record[column]:  # "|" separates the parts of a cell id
@@ -298,6 +299,12 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
                     record["time"] = parse_field(record, "time", float, MAX_SECONDS)
                     if 0 < record["time"] < MIN_SECONDS:
                         raise ValueError(f"invalid time {record['time']!r}")
+                    # Earlier versions timed one sort at a time and did not record the clock step.
+                    for column, parse, limit in (("batch_size", int, 2**31), ("clock_step", float, MAX_SECONDS)):
+                        text = record.get(column)
+                        record[column] = parse_field(record, column, parse, limit) if text is not None else None
+                        if record[column] == 0:
+                            raise ValueError(f"invalid {column} {text!r}")
                     for column in ("comparisons", "swaps", "movements"):
                         record[column] = parse_field(record, column, int, 2**64)
                 yield line, record
@@ -330,7 +337,7 @@ def load_run(path: Path) -> dict[str, Any]:
         if record["status"] == "OK":
             timed_counters |= record.get("time_includes_counters") != "0"  # earlier versions lack the column
             rows.setdefault(key, {}).setdefault(process, {})[record["rep"]] = {
-                name: record[name] for name in ("time", "comparisons", "swaps", "movements")
+                name: record[name] for name in ("time", "comparisons", "swaps", "movements", "batch_size", "clock_step")
             }
         elif record["status"] == "INVALID":
             invalid[key] = invalid.get(key, 0) + 1
@@ -421,6 +428,13 @@ def speed_range(cells: dict[str, dict[str, Any]], process_count: int) -> float:
     return max(overall) / min(overall) - 1
 
 
+def clock_steps(measured: list[dict[str, Any]]) -> float | None:
+    """How many steps of the clock a typical measurement covers, or None if the run did not record it."""
+    if any(m["clock_step"] is None or m["batch_size"] is None for m in measured):
+        return None
+    return statistics.median(m["time"] * m["batch_size"] / m["clock_step"] for m in measured)
+
+
 def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dict[str, dict[str, Any]]:
     cells: dict[str, dict[str, Any]] = {}
     for (algorithm, dataset, size), processes in run["rows"].items():
@@ -442,6 +456,8 @@ def aggregate_run(run: dict[str, Any], baseline: str, rng: random.Random) -> dic
             **stats,
             "processes": len(processes),
             "first_ratio": statistics.median(first_ratios) if first_ratios else None,
+            "clock_steps": clock_steps(measured),
+            "batch_sizes": sorted({m["batch_size"] or 1 for m in measured}),
             "skipped": run["skipped"].get(key, 0),
             "invalid": run["invalid"].get(key, 0),
         }
@@ -567,6 +583,10 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
         )
     if run["timed_counters"]:
         notes.append("Times include the operation counters: this run was made by an earlier version.")
+    if any(len(cell["batch_sizes"]) > 1 for cell in cells.values()):
+        notes.append(
+            "Processes of this run timed small inputs in batches of different sizes: do not mix their results."
+        )
     if info.get("exit_code") not in (None, 0):
         notes.append(f"Benchmark exited with code {info['exit_code']}.")
     if not cells:
@@ -659,6 +679,14 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
             global_warnings.append(
                 "Only some runs have times that include the operation counters: time ratios against them are not valid."
             )
+        batch_sizes: dict[str, set[tuple[int, ...]]] = {}
+        for cells in aggregated:
+            for key, cell in cells.items():
+                batch_sizes.setdefault(key, set()).add(tuple(cell["batch_sizes"]))
+        if any(len(sizes_of_cell) > 1 for sizes_of_cell in batch_sizes.values()):
+            global_warnings.append(
+                "Runs timed small inputs in batches of different sizes: their time ratios for small n are not valid."
+            )
         systems = {(r["info"].get("system", {}) or {}).get("cpu_model") for r in runs}
         if len(systems) > 1:
             global_warnings.append(
@@ -702,6 +730,7 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
             "min_reps": MIN_REPS_WARN,
             "min_processes": MIN_PROCESSES,
             "min_effect": MIN_EFFECT,
+            "min_clock_steps": MIN_CLOCK_STEPS,
         },
     }
 
