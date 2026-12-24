@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -149,6 +150,44 @@ class BuildTests(unittest.TestCase):
         compiler.touch()
         compiler.chmod(0o755)
         self.assertIn(f"-DCMAKE_CXX_COMPILER={compiler}", self.configure("--cc", "clang", "--cxx", str(compiler)))
+
+
+@unittest.skipUnless(shutil.which("cmake"), "needs cmake")
+class RecordedFlagsTests(unittest.TestCase):
+    """The flags that CMakeLists.txt records in the CSV, read from the generated compile commands."""
+
+    WARNINGS = (
+        "-Wall_-Wextra_-Wpedantic_-Wconversion_-Wsign-conversion_-Wshadow_-Wformat=2_-Wcast-align"
+        "_-Wmissing-declarations_-Wstrict-overflow=5_-Wundef_-Werror"
+    )
+
+    def test_recorded_flags_are_the_ones_used(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        generator = rs.pick_generator()
+        # The first two are what earlier results hold: a change makes the report warn about different flags.
+        for build_type, user_flags, expected in (
+            ("Release", "", "-O2"),
+            ("Debug", "", "-O0_-g"),
+            ("debug", "", "-O0_-g"),
+            ("RelWithDebInfo", "", "-O2_-g_-DNDEBUG"),
+            ("MinSizeRel", "", "-Os_-DNDEBUG"),
+            ("Release", " -fno-common  -Wl,-z,now", "-fno-common_-Wl,-z,now_-O2"),
+            ("Release", r'-DSB_NOTE="a\b"', "-DSB_NOTE=_a_b__-O2"),
+        ):
+            with self.subTest(build_type=build_type, user_flags=user_flags):
+                command = ["cmake", "-S", str(SCRIPTS.parent), "-B", tmp.name, "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
+                command += [f"-DCMAKE_BUILD_TYPE={build_type}", f"-DCMAKE_C_FLAGS={user_flags}"]
+                command += ["-G", generator] if generator else []
+                done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+                self.assertEqual(done.returncode, 0, done.stdout)
+                entries = json.loads((Path(tmp.name) / "compile_commands.json").read_text(encoding="utf-8"))
+                (compile_command,) = (e["command"] for e in entries if e["file"].endswith("csv_writer.c"))
+                match = re.search(r'COMPILATION_FLAGS=\\?"([^"\\]*)\\?"', compile_command)
+                assert match is not None, compile_command
+                self.assertEqual(match.group(1), f"-std=c17_{expected}_{self.WARNINGS}")
+                if "NOTE" not in user_flags:  # the only one whose characters are replaced
+                    self.assertLessEqual(set(match.group(1).split("_")), set(compile_command.split()))
 
 
 class MemoryTests(unittest.TestCase):

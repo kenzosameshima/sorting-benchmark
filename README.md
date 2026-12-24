@@ -103,8 +103,8 @@ example `cmake -S . -B build/mingw -G "MinGW Makefiles"` (this generator require
 that `sh.exe` is **not** on `PATH`; with Git Bash/MSYS2 on `PATH` use Ninja or
 `-G "MSYS Makefiles"`). `run_suite.py` selects a working generator automatically.
 
-CMake builds with `-O2` and no `-DNDEBUG`, like the Makefile used before it, so
-results stay comparable with earlier runs.
+The default `Release` build uses `-O2` and no `-DNDEBUG`, like the Makefile used before
+it, so results stay comparable with earlier runs.
 
 ## Comparing Windows and Ubuntu
 
@@ -270,6 +270,8 @@ Notes:
 - For a given size and repetition, every algorithm receives a copy of the same
   `base_dataset`. The detailed CSV records `rep`, `seed`, and `dataset_type` to
   make this pairing explicit.
+- `flags` holds the C flags of the build type in use, `CMAKE_C_FLAGS` included, joined by
+  `_`. Quotes, backslashes and other special characters in them also become `_`.
 - `time_includes_counters` is always `0`. Files without the column come from versions
   that updated the counters inside the timed region.
 
