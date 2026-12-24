@@ -140,6 +140,16 @@ Known limitations of the time measurements (also stated in the report):
   untimed pass. Earlier versions counted inside the timed region, which slowed each
   algorithm by a different amount: their times are not comparable with current ones, and
   the report says so when the two are mixed.
+- One sort of a small input is too short for the clock, which advances in steps of
+  100 ns on Windows. Below n = 1000 the benchmark therefore times a batch of
+  `4096 / n` sorts and divides by their number. Each one sorts a different input of the
+  same pattern, because the processor learns a repeated input and sorts it several times
+  faster. `sorted`, `reversed`, `organ_pipe` and `sawtooth` have no randomness, and
+  `nearly_sorted` has little, so their small sizes still benefit from this. The report
+  flags a *coarse clock* when a time covers fewer than 20 clock steps, which on Windows
+  can still happen from n = 1000 for `insertion` on `sorted` data. It also warns when
+  runs used different batch sizes: times for n < 1000 from earlier versions are not
+  comparable with current ones.
 - Each (dataset, size) gets one untimed warm-up pass, but the algorithm order is
   fixed. A first repetition that is still much slower than the rest is flagged as
   *cold start*.
@@ -253,7 +263,7 @@ The benchmark generates:
 
 Detailed CSV header:
 
-- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline,time_includes_counters
+- algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,comparisons,swaps,movements,library_baseline,time_includes_counters,batch_size,clock_step
 
 Summary CSV header:
 
@@ -268,12 +278,15 @@ Notes:
 - Quadratic algorithms are skipped for very large inputs when above the
   configured threshold.
 - For a given size and repetition, every algorithm receives a copy of the same
-  `base_dataset`. The detailed CSV records `rep`, `seed`, and `dataset_type` to
+  inputs, and the counters describe the first one. The detailed CSV records `rep`, `seed`, and `dataset_type` to
   make this pairing explicit.
 - `flags` holds the C flags of the build type in use, `CMAKE_C_FLAGS` included, joined by
   `_`. Quotes, backslashes and other special characters in them also become `_`.
 - `time_includes_counters` is always `0`. Files without the column come from versions
   that updated the counters inside the timed region.
+- `batch_size` is the number of sorts timed together and `time` the average of one of
+  them. `clock_step` is the smallest step of the machine's clock, in seconds, seen
+  when the benchmark started. Files without these columns timed one sort at a time.
 
 ## Metrics
 
@@ -346,7 +359,7 @@ rename is missing.
 ## Dataset Generation
 
 `--dump-dataset DIR` exports the first repetition's dataset (the exact input every
-algorithm sorts) to `DIR/<dataset>_<n>.csv` with columns `id,size`, for example
+algorithm sorts, and the first one of the batch for n < 1000) to `DIR/<dataset>_<n>.csv` with columns `id,size`, for example
 `benchmark --seed 42 --dataset zipf --sizes 1000 --dump-dataset datasets`. A directory
 whose name starts with `-` must be written as `./-dir`.
 
