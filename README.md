@@ -45,7 +45,7 @@ reporting.
 ## Build Requirements
 
 - GCC or Clang with C17 and C++17 support (`gcc`+`g++` or `clang`+`clang++`) (MinGW/MSYS2 UCRT64 on Windows; MSVC is not supported)
-- CMake 3.16+ and Ninja (recommended), or a Makefiles generator
+- CMake 3.21+ and Ninja (recommended), or a Makefiles generator
 - Python 3.8+ for `scripts/run_suite.py` and `scripts/build_report.py` (standard library only)
 - clang-format for the `format` target, cppcheck for the `lint` target, ruff for the
   Python scripts (optional)
@@ -84,7 +84,7 @@ chooses. The script warns when one is GCC and the other Clang, because the C++ b
 are then not comparable with the C algorithms. Changing a compiler reconfigures the
 build directory from scratch. A compiler with arguments, such as `CC="ccache gcc"`, is
 rejected: set `CMAKE_C_COMPILER_LAUNCHER=ccache` and `CMAKE_CXX_COMPILER_LAUNCHER=ccache`
-in the environment instead (CMake 3.17+).
+in the environment instead.
 
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
 one CPU and raises its priority (`--pin none` / `--no-priority` disable this). macOS
