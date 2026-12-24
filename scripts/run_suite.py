@@ -155,6 +155,9 @@ def total_memory_bytes() -> int | None:
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):  # type: ignore[attr-defined]
             return int(status.ullTotalPhys)
         return None
+    if sys.platform == "darwin":
+        size = run_capture(["sysctl", "-n", "hw.memsize"]) or ""
+        return int(size) if re.fullmatch(r"[0-9]+", size) else None
     meminfo = read_text("/proc/meminfo") or ""
     match = re.search(r"^MemTotal:\s+(\d+)\s+kB", meminfo, re.MULTILINE)
     return int(match.group(1)) * 1024 if match else None
