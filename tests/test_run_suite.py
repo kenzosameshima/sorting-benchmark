@@ -7,6 +7,7 @@ import functools
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -288,7 +289,7 @@ class MainTests(unittest.TestCase):
     def test_forced_run_that_measures_nothing_keeps_the_earlier_run(self) -> None:
         run = self.make_earlier_run()
         before = {p.relative_to(run): p.read_bytes() for p in run.rglob("*") if p.is_file()}
-        self.benchmark_code = "raise SystemExit(1)"  # what a mistyped --sizes does
+        self.benchmark_code = "raise SystemExit(1)"
         self.assertEqual(self.main("--label", "x", "--processes", "3", "--force"), 1)
         self.assertEqual({p.relative_to(run): p.read_bytes() for p in run.rglob("*") if p.is_file()}, before)
         self.assertIn("kept", self.stderr.getvalue())
@@ -320,7 +321,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("--processes", self.stderr.getvalue())
 
     def test_run_directory_without_results_is_reused(self) -> None:
-        # What a run with a mistyped --sizes leaves behind.
+        # What a run whose benchmark failed at once leaves behind.
         self.assertEqual(self.main("--label", "x"), 0)
         self.assertEqual(self.main("--label", "x"), 0)
         self.write_results("")
@@ -380,6 +381,40 @@ class MainTests(unittest.TestCase):
                 build.assert_not_called()
                 self.assertIn("--pin", self.stderr.getvalue())
         self.assertFalse((self.tmp / "runs").exists())
+
+    def test_invalid_benchmark_options_are_rejected_before_building(self) -> None:
+        for option, values in (
+            ("--seed", ("-1", "4294967296", "1.5", "+1", " 1", "1_0", "\u0661", "")),
+            ("--repetitions", ("0", "-1", "2147483648", "x")),
+            ("--skip-quadratic-after", ("-1", "2147483648", "")),
+            ("--dataset", ("nope", "Random", "")),
+            (
+                "--sizes",
+                ("100,100", "100,0100", "0", "-5", "2147483648", "10, 20", "10,", ",10", "10;20", "")
+                + (",".join(map(str, range(1, 34))),),
+            ),
+        ):
+            for value in values:
+                with self.subTest(option=option, value=value), mock.patch.object(rs, "build") as build:
+                    self.assertEqual(self.main(f"{option}={value}", "--label", "x"), 2)
+                    build.assert_not_called()
+                    self.assertRegex(self.stderr.getvalue(), rf"^\[run_suite\] {option} .*\n$")
+        self.assertFalse((self.tmp / "runs").exists())
+
+    def test_extreme_benchmark_options_reach_the_benchmark(self) -> None:
+        sizes = ",".join(map(str, [*range(1, 32), 2147483647]))
+        options = ["--seed", "4294967295", "--repetitions", "2147483647", "--sizes", sizes]
+        options += ["--dataset", "wide_range", "--skip-quadratic-after", "0"]
+        self.assertEqual(self.main("--label", "x", *options), 0)
+        self.assertEqual(self.read_info()["benchmark_args"], options)
+
+    def test_limits_match_the_benchmark_sources(self) -> None:
+        source = Path(__file__).resolve().parents[1] / "src"
+        generator = (source / "data" / "generator.c").read_text(encoding="utf-8")
+        body = generator.split("dataset_type_name(DatasetType type) {", 1)[1].split("\n}", 1)[0]
+        names = re.findall(r'return "(\w+)";', body)
+        self.assertEqual(sorted(rs.DATASETS), sorted(set(names) - {"unknown"}))
+        self.assertIn(f"#define MAX_CUSTOM_SIZES {rs.MAX_SIZES}\n", (source / "main.c").read_text(encoding="utf-8"))
 
 
 class PinTests(unittest.TestCase):
