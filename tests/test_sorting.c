@@ -359,7 +359,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_RANDOM, 100, 4950U, 2321U, 6963U},
   {"selection", DATASET_RANDOM, 100, 4950U, 94U, 282U},
   {"insertion", DATASET_RANDOM, 100, 2418U, 0U, 2519U},
-  {"quick", DATASET_RANDOM, 100, 1118U, 528U, 1642U},
+  {"quick", DATASET_RANDOM, 100, 1061U, 286U, 915U},
   {"quick_naive", DATASET_RANDOM, 100, 736U, 332U, 1063U},
   {"merge", DATASET_RANDOM, 100, 539U, 0U, 1344U},
   {"heap", DATASET_RANDOM, 100, 1018U, 581U, 1743U},
@@ -368,7 +368,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_SORTED, 100, 4950U, 0U, 0U},
   {"selection", DATASET_SORTED, 100, 4950U, 0U, 0U},
   {"insertion", DATASET_SORTED, 100, 99U, 0U, 198U},
-  {"quick", DATASET_SORTED, 100, 1619U, 738U, 2270U},
+  {"quick", DATASET_SORTED, 100, 863U, 0U, 57U},
   {"quick_naive", DATASET_SORTED, 100, 4950U, 0U, 99U},
   {"merge", DATASET_SORTED, 100, 356U, 0U, 1344U},
   {"heap", DATASET_SORTED, 100, 1081U, 640U, 1920U},
@@ -377,7 +377,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_REVERSED, 100, 4950U, 4950U, 14850U},
   {"selection", DATASET_REVERSED, 100, 4950U, 50U, 150U},
   {"insertion", DATASET_REVERSED, 100, 4950U, 0U, 5148U},
-  {"quick", DATASET_REVERSED, 100, 1348U, 624U, 1931U},
+  {"quick", DATASET_REVERSED, 100, 959U, 52U, 213U},
   {"quick_naive", DATASET_REVERSED, 100, 4950U, 50U, 249U},
   {"merge", DATASET_REVERSED, 100, 316U, 0U, 1344U},
   {"heap", DATASET_REVERSED, 100, 944U, 516U, 1548U},
@@ -386,7 +386,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_NEARLY_SORTED, 100, 4950U, 31U, 93U},
   {"selection", DATASET_NEARLY_SORTED, 100, 4950U, 1U, 3U},
   {"insertion", DATASET_NEARLY_SORTED, 100, 130U, 0U, 229U},
-  {"quick", DATASET_NEARLY_SORTED, 100, 1624U, 739U, 2274U},
+  {"quick", DATASET_NEARLY_SORTED, 100, 854U, 1U, 56U},
   {"quick_naive", DATASET_NEARLY_SORTED, 100, 4134U, 1U, 101U},
   {"merge", DATASET_NEARLY_SORTED, 100, 371U, 0U, 1344U},
   {"heap", DATASET_NEARLY_SORTED, 100, 1084U, 639U, 1917U},
@@ -395,7 +395,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_FEW_UNIQUE, 100, 4950U, 2128U, 6384U},
   {"selection", DATASET_FEW_UNIQUE, 100, 4950U, 90U, 270U},
   {"insertion", DATASET_FEW_UNIQUE, 100, 2226U, 0U, 2326U},
-  {"quick", DATASET_FEW_UNIQUE, 100, 605U, 251U, 763U},
+  {"quick", DATASET_FEW_UNIQUE, 100, 526U, 173U, 529U},
   {"quick_naive", DATASET_FEW_UNIQUE, 100, 825U, 153U, 549U},
   {"merge", DATASET_FEW_UNIQUE, 100, 537U, 0U, 1344U},
   {"heap", DATASET_FEW_UNIQUE, 100, 999U, 544U, 1632U},
@@ -404,7 +404,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_ORGAN_PIPE, 100, 4950U, 2401U, 7203U},
   {"selection", DATASET_ORGAN_PIPE, 100, 4950U, 95U, 285U},
   {"insertion", DATASET_ORGAN_PIPE, 100, 2500U, 0U, 2599U},
-  {"quick", DATASET_ORGAN_PIPE, 100, 1458U, 691U, 2122U},
+  {"quick", DATASET_ORGAN_PIPE, 100, 1121U, 403U, 1258U},
   {"quick_naive", DATASET_ORGAN_PIPE, 100, 1150U, 427U, 1334U},
   {"merge", DATASET_ORGAN_PIPE, 100, 384U, 0U, 1344U},
   {"heap", DATASET_ORGAN_PIPE, 100, 1046U, 584U, 1752U},
@@ -413,7 +413,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_SAWTOOTH, 100, 4950U, 2152U, 6456U},
   {"selection", DATASET_SAWTOOTH, 100, 4950U, 88U, 264U},
   {"insertion", DATASET_SAWTOOTH, 100, 2251U, 0U, 2350U},
-  {"quick", DATASET_SAWTOOTH, 100, 646U, 270U, 822U},
+  {"quick", DATASET_SAWTOOTH, 100, 584U, 157U, 483U},
   {"quick_naive", DATASET_SAWTOOTH, 100, 843U, 215U, 733U},
   {"merge", DATASET_SAWTOOTH, 100, 516U, 0U, 1344U},
   {"heap", DATASET_SAWTOOTH, 100, 989U, 540U, 1620U},
@@ -422,7 +422,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_ZIPF, 100, 4950U, 1656U, 4968U},
   {"selection", DATASET_ZIPF, 100, 4950U, 97U, 291U},
   {"insertion", DATASET_ZIPF, 100, 1754U, 0U, 1854U},
-  {"quick", DATASET_ZIPF, 100, 449U, 164U, 504U},
+  {"quick", DATASET_ZIPF, 100, 502U, 176U, 540U},
   {"quick_naive", DATASET_ZIPF, 100, 1764U, 135U, 495U},
   {"merge", DATASET_ZIPF, 100, 532U, 0U, 1344U},
   {"heap", DATASET_ZIPF, 100, 717U, 349U, 1047U},
@@ -431,7 +431,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_WIDE_RANGE, 100, 4950U, 2293U, 6879U},
   {"selection", DATASET_WIDE_RANGE, 100, 4950U, 97U, 291U},
   {"insertion", DATASET_WIDE_RANGE, 100, 2386U, 0U, 2491U},
-  {"quick", DATASET_WIDE_RANGE, 100, 1103U, 531U, 1650U},
+  {"quick", DATASET_WIDE_RANGE, 100, 1101U, 313U, 996U},
   {"quick_naive", DATASET_WIDE_RANGE, 100, 606U, 243U, 797U},
   {"merge", DATASET_WIDE_RANGE, 100, 531U, 0U, 1344U},
   {"heap", DATASET_WIDE_RANGE, 100, 1032U, 591U, 1773U},
@@ -440,7 +440,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_RANDOM, 1000, 499500U, 247908U, 743724U},
   {"selection", DATASET_RANDOM, 1000, 499500U, 992U, 2976U},
   {"insertion", DATASET_RANDOM, 1000, 248897U, 0U, 249906U},
-  {"quick", DATASET_RANDOM, 1000, 17245U, 9362U, 28633U},
+  {"quick", DATASET_RANDOM, 1000, 15966U, 4895U, 15244U},
   {"quick_naive", DATASET_RANDOM, 1000, 10813U, 4802U, 15075U},
   {"merge", DATASET_RANDOM, 1000, 8699U, 0U, 19952U},
   {"heap", DATASET_RANDOM, 1000, 16827U, 9083U, 27249U},
@@ -449,7 +449,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_SORTED, 1000, 499500U, 0U, 0U},
   {"selection", DATASET_SORTED, 1000, 499500U, 0U, 0U},
   {"insertion", DATASET_SORTED, 1000, 999U, 0U, 1998U},
-  {"quick", DATASET_SORTED, 1000, 48079U, 23494U, 71059U},
+  {"quick", DATASET_SORTED, 1000, 12755U, 0U, 585U},
   {"quick_naive", DATASET_SORTED, 1000, 499500U, 0U, 999U},
   {"merge", DATASET_SORTED, 1000, 5044U, 0U, 19952U},
   {"heap", DATASET_SORTED, 1000, 17583U, 9708U, 29124U},
@@ -458,7 +458,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_REVERSED, 1000, 499500U, 499500U, 1498500U},
   {"selection", DATASET_REVERSED, 1000, 499500U, 500U, 1500U},
   {"insertion", DATASET_REVERSED, 1000, 499500U, 0U, 501498U},
-  {"quick", DATASET_REVERSED, 1000, 36487U, 18152U, 55030U},
+  {"quick", DATASET_REVERSED, 1000, 13625U, 558U, 2253U},
   {"quick_naive", DATASET_REVERSED, 1000, 499500U, 500U, 2499U},
   {"merge", DATASET_REVERSED, 1000, 4932U, 0U, 19952U},
   {"heap", DATASET_REVERSED, 1000, 15965U, 8316U, 24948U},
@@ -467,7 +467,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_NEARLY_SORTED, 1000, 499500U, 5740U, 17220U},
   {"selection", DATASET_NEARLY_SORTED, 1000, 499500U, 10U, 30U},
   {"insertion", DATASET_NEARLY_SORTED, 1000, 6739U, 0U, 7738U},
-  {"quick", DATASET_NEARLY_SORTED, 1000, 24999U, 12352U, 37625U},
+  {"quick", DATASET_NEARLY_SORTED, 1000, 12851U, 16U, 631U},
   {"quick_naive", DATASET_NEARLY_SORTED, 1000, 107286U, 1010U, 3885U},
   {"merge", DATASET_NEARLY_SORTED, 1000, 6779U, 0U, 19952U},
   {"heap", DATASET_NEARLY_SORTED, 1000, 17571U, 9684U, 29052U},
@@ -476,7 +476,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_FEW_UNIQUE, 1000, 499500U, 222170U, 666510U},
   {"selection", DATASET_FEW_UNIQUE, 1000, 499500U, 901U, 2703U},
   {"insertion", DATASET_FEW_UNIQUE, 1000, 223167U, 0U, 224168U},
-  {"quick", DATASET_FEW_UNIQUE, 1000, 4940U, 2008U, 6034U},
+  {"quick", DATASET_FEW_UNIQUE, 1000, 5069U, 1397U, 4201U},
   {"quick_naive", DATASET_FEW_UNIQUE, 1000, 53044U, 1702U, 6096U},
   {"merge", DATASET_FEW_UNIQUE, 1000, 8503U, 0U, 19952U},
   {"heap", DATASET_FEW_UNIQUE, 1000, 15927U, 8363U, 25089U},
@@ -485,7 +485,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_ORGAN_PIPE, 1000, 499500U, 249001U, 747003U},
   {"selection", DATASET_ORGAN_PIPE, 1000, 499500U, 995U, 2985U},
   {"insertion", DATASET_ORGAN_PIPE, 1000, 250000U, 0U, 250999U},
-  {"quick", DATASET_ORGAN_PIPE, 1000, 34726U, 18578U, 56233U},
+  {"quick", DATASET_ORGAN_PIPE, 1000, 16035U, 4954U, 15361U},
   {"quick_naive", DATASET_ORGAN_PIPE, 1000, 85285U, 75726U, 227681U},
   {"merge", DATASET_ORGAN_PIPE, 1000, 5486U, 0U, 19952U},
   {"heap", DATASET_ORGAN_PIPE, 1000, 17207U, 9207U, 27621U},
@@ -494,7 +494,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_SAWTOOTH, 1000, 499500U, 217000U, 651000U},
   {"selection", DATASET_SAWTOOTH, 1000, 499500U, 986U, 2958U},
   {"insertion", DATASET_SAWTOOTH, 1000, 217999U, 0U, 218998U},
-  {"quick", DATASET_SAWTOOTH, 1000, 16431U, 8759U, 26402U},
+  {"quick", DATASET_SAWTOOTH, 1000, 10876U, 3784U, 11477U},
   {"quick_naive", DATASET_SAWTOOTH, 1000, 28224U, 17941U, 54698U},
   {"merge", DATASET_SAWTOOTH, 1000, 6532U, 0U, 19952U},
   {"heap", DATASET_SAWTOOTH, 1000, 16546U, 8803U, 26409U},
@@ -503,7 +503,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_ZIPF, 1000, 499500U, 179096U, 537288U},
   {"selection", DATASET_ZIPF, 1000, 499500U, 992U, 2976U},
   {"insertion", DATASET_ZIPF, 1000, 180094U, 0U, 181094U},
-  {"quick", DATASET_ZIPF, 1000, 4710U, 2066U, 6231U},
+  {"quick", DATASET_ZIPF, 1000, 5089U, 926U, 2811U},
   {"quick_naive", DATASET_ZIPF, 1000, 159854U, 1512U, 5509U},
   {"merge", DATASET_ZIPF, 1000, 8653U, 0U, 19952U},
   {"heap", DATASET_ZIPF, 1000, 10211U, 4942U, 14826U},
@@ -512,7 +512,7 @@ static const GoldenCounters golden_counters[] = {
   {"bubble", DATASET_WIDE_RANGE, 1000, 499500U, 250401U, 751203U},
   {"selection", DATASET_WIDE_RANGE, 1000, 499500U, 997U, 2991U},
   {"insertion", DATASET_WIDE_RANGE, 1000, 251389U, 0U, 252399U},
-  {"quick", DATASET_WIDE_RANGE, 1000, 16551U, 9195U, 28161U},
+  {"quick", DATASET_WIDE_RANGE, 1000, 16732U, 5181U, 16123U},
   {"quick_naive", DATASET_WIDE_RANGE, 1000, 10965U, 5591U, 17435U},
   {"merge", DATASET_WIDE_RANGE, 1000, 8685U, 0U, 19952U},
   {"heap", DATASET_WIDE_RANGE, 1000, 16839U, 9083U, 27249U},
@@ -596,6 +596,28 @@ static int test_golden_counters(void) {
   }
 
   return failures == 0;
+}
+
+/* A quicksort with random pivots takes about 2 n ln n partition steps, and a three-way step compares at
+ * most twice: 4 n ln n, or 368414 comparisons for n = 10000. No dataset may cost quick more than that. */
+static int test_quick_resists_patterns(void) {
+  const uint64_t limit = 368414U;
+  int ok = 1;
+
+  for (int d = 0; d < (int)DATASET_ALL; d++) {
+    Metrics metrics;
+
+    if (!measure_counters("quick", (DatasetType)d, 10000, &metrics)) {
+      return 0;
+    }
+    if (metrics.comparisons > limit) {
+      fprintf(stderr, "quick/%s n=10000: %" PRIu64 " comparisons, limit %" PRIu64 ".\n",
+              dataset_type_name((DatasetType)d), metrics.comparisons, limit);
+      ok = 0;
+    }
+  }
+
+  return ok;
 }
 
 /* Expected values follow from the README definition of a movement (one copy of a complete
@@ -799,6 +821,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_golden_counters()) {
     fprintf(stderr, "Failure: golden counters diverge.\n");
+    failures++;
+  }
+
+  if (!test_quick_resists_patterns()) {
+    fprintf(stderr, "Failure: quick is slow on patterned data.\n");
     failures++;
   }
 
