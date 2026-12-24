@@ -168,6 +168,10 @@ summary { cursor: pointer; font-weight: 600; }
       <li><b>Times exclude the counters.</b> The sorts are compiled twice from the same code: the build without operation counters is timed, and the
         other one counts in a separate, untimed pass over the same input. Runs made by earlier versions timed both together, which slowed each algorithm
         by a different amount; they carry a warning and their times are not comparable with newer ones.</li>
+      <li><b>Small inputs are timed in batches.</b> One sort of a small input is too short for the clock, so below n = 1000 each time is the average over
+        several sorts, each of a different input of the same pattern. Counters describe the first of those inputs. Patterns with little or no randomness
+        (<code>sorted</code>, <code>reversed</code>, <code>nearly_sorted</code>, <code>organ_pipe</code>, <code>sawtooth</code>) repeat almost the same input, which the processor can learn:
+        their small sizes can look faster than a single sort would be.</li>
       <li><b>Processes and repetitions.</b> Two processes of the same program differ in speed because of memory layout and machine state, and repeating
         inside one process does not show that. A run therefore starts the benchmark several times, and with at least 3 processes the 95% intervals of
         means and ratios are Student-t intervals over one value per process. With fewer, intervals inside a run cover only the variation
@@ -181,6 +185,7 @@ summary { cursor: pointer; font-weight: 600; }
       <li><b>Counters are deterministic.</b> With the same seed they must be identical in every process and on every OS and compiler; any difference is a bug, not noise.</li>
       <li><b>Cross-OS time ratios</b> also mix compiler and libc differences unless both runs use the same compiler. WSL2 runs inside a VM.</li>
       <li><b>Quality flags.</b> <i>noisy</i>: CV above the threshold; <i>cold start</i>: first repetition much slower than the rest (despite the untimed warm-up pass);
+        <i>coarse clock</i>: a measurement lasts less than 20 steps of the machine's clock, so one step changes the time by more than 5%;
         <i>few reps</i>: too few repetitions for a reliable CI.</li>
     </ul>
   </details>
@@ -702,6 +707,7 @@ function flagsOf(c, run) {
   const t = DATA.thresholds, out = [];
   if (c.cv !== null && c.cv > t.cv) out.push(["noisy", "warn"]);
   if (c.first_ratio !== null && c.first_ratio > t.first_rep) out.push(["cold start", "warn"]);
+  if (c.clock_steps !== null && c.clock_steps < t.min_clock_steps) out.push(["coarse clock", "warn"]);
   if (c.n < t.min_reps) out.push(["few reps", "warn"]);
   if (c.processes < run.processes) out.push([`${c.processes} of ${run.processes} processes`, "warn"]);
   if (c.invalid) out.push([`${c.invalid} invalid`, "bad"]);

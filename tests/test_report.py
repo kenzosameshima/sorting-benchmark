@@ -253,6 +253,59 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("include the operation counters", " ".join(payload["runs"][1]["warnings"]))
         self.assertIn("time ratios", " ".join(payload["warnings"]))
 
+    def timed_run(self, name: str, time: str, batch_size: str, clock_step: str = "0.000000100") -> Path:
+        header = HEADER + ["batch_size", "clock_step"]
+        rows = [{**row, "time": time, "batch_size": batch_size, "clock_step": clock_step} for row in make_rows()]
+        return write_run(self.tmp / name, rows, name, header=header)
+
+    def test_cell_reports_how_many_clock_steps_a_measurement_covers(self) -> None:
+        # 40 sorts of 200 ns take 8 us: 80 steps of a 100 ns clock.
+        run = self.payload(self.timed_run("a", "0.000000200", "40"))["runs"][0]
+        self.assertAlmostEqual(run["cells"]["quick|random|100"]["clock_steps"], 80)
+
+    def test_clock_steps_are_unknown_in_earlier_results(self) -> None:
+        run = self.payload(write_run(self.tmp / "a", make_rows()))["runs"][0]
+        self.assertIsNone(run["cells"]["quick|random|100"]["clock_steps"])
+
+    def test_time_below_a_nanosecond_is_accepted(self) -> None:
+        run = self.payload(self.timed_run("a", "0.000000000500", "4096"))["runs"][0]
+        self.assertAlmostEqual(run["cells"]["quick|random|100"]["median"], 5e-10)
+
+    def test_different_batch_sizes_are_a_warning(self) -> None:
+        old = write_run(self.tmp / "old", make_rows(), "old")
+        new = self.timed_run("new", "0.000000200", "40")
+        same = self.timed_run("same", "0.000000200", "40")
+        self.assertIn("batches", " ".join(self.payload(old, new)["warnings"]))
+        self.assertNotIn("batches", " ".join(self.payload(new, same)["warnings"]))
+
+    def test_processes_with_different_batch_sizes_are_a_warning(self) -> None:
+        old = self.timed_run("old", "0.000000200", "1") / "results"
+        new = self.timed_run("new", "0.000000200", "40") / "results"
+        run = self.tmp / "mixed"
+        for number, results in enumerate((old, new), start=1):
+            (run / f"process-{number}").mkdir(parents=True)
+            results.replace(run / f"process-{number}" / "results")
+        self.assertIn("batches", " ".join(self.payload(run)["runs"][0]["warnings"]))
+
+    def test_row_cut_inside_the_batch_columns_is_rejected(self) -> None:
+        run = self.timed_run("a", "0.000000200", "40")
+        path = run / "results" / "results.csv"
+        path.write_text(path.read_text(encoding="utf-8").rstrip().rsplit(",", 1)[0], encoding="utf-8")
+        with self.assertRaisesRegex(SystemExit, "incomplete row"):
+            br.load_run(run)
+
+    def test_clock_steps_need_the_batch_size(self) -> None:
+        rows = [{**row, "clock_step": "0.000000100"} for row in make_rows()]
+        run = self.payload(write_run(self.tmp / "a", rows, header=HEADER + ["clock_step"]))["runs"][0]
+        self.assertIsNone(run["cells"]["quick|random|100"]["clock_steps"])
+
+    def test_bad_batch_columns_are_rejected(self) -> None:
+        for batch_size, clock_step in (("0", "0.0000001"), ("x", "0.0000001"), ("40", "nan"), ("40", "0")):
+            with self.subTest(batch_size=batch_size, clock_step=clock_step):
+                run = self.timed_run("a", "0.000000200", batch_size, clock_step)
+                with self.assertRaisesRegex(SystemExit, r"results\.csv:2: invalid (batch_size|clock_step)"):
+                    br.load_run(run)
+
     def test_zero_times_give_no_ratio_but_counters_are_still_checked(self) -> None:
         # A coarse timer (1 us on macOS) records 0 for very fast cells.
         zero = [{**row, "time": "0.000000000"} for row in make_rows()]
