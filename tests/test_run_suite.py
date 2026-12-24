@@ -151,6 +151,18 @@ class BuildTests(unittest.TestCase):
         self.assertIn(f"-DCMAKE_CXX_COMPILER={compiler}", self.configure("--cc", "clang", "--cxx", str(compiler)))
 
 
+class MemoryTests(unittest.TestCase):
+    def test_macos_memory_comes_from_sysctl(self) -> None:
+        def sysctl(command: list[str]) -> str | None:
+            return answer if command == ["sysctl", "-n", "hw.memsize"] else None
+
+        macos = mock.patch.multiple(rs, IS_WINDOWS=False, read_text=lambda path: None, run_capture=sysctl)
+        with macos, mock.patch.object(sys, "platform", "darwin"):
+            for answer, expected in (("17179869184", 17179869184), (None, None), ("unknown", None)):
+                with self.subTest(answer=answer):
+                    self.assertEqual(rs.total_memory_bytes(), expected)
+
+
 class MainTests(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
