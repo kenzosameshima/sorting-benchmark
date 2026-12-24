@@ -305,7 +305,8 @@ partition.
 
 Earlier versions left out the write-back in `radix` and the pivot copy in
 `quick_naive`, so `movements` in results they produced is not comparable with
-current results for these two algorithms.
+current results for these two algorithms. They also chose the pivot of `quick`
+differently, so neither its counters nor its times are comparable.
 
 ## Analyzing Benchmark Results
 
@@ -387,7 +388,8 @@ still has the size it had in the input.
 - bubble
 - selection
 - insertion
-- quick
+- quick: three-way quicksort with a median-of-three pivot, taken from random positions
+  in ranges of more than 32 elements, so that patterns in the input do not slow it down
 - quick_naive: first-element-pivot quicksort, quadratic on sorted/reversed
   input, kept alongside the hardened `quick` to show what pivot choice buys you
 - merge

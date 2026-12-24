@@ -94,11 +94,11 @@ class BenchmarkCliTest(unittest.TestCase):
         self.run_benchmark("--sizes", "100", "--repetitions", "3")
 
         with open(self.tmp / "results" / "results.csv", newline="") as file:
-            quick = [row for row in csv.DictReader(file) if row["algorithm"] == "quick"]
+            insertion = [row for row in csv.DictReader(file) if row["algorithm"] == "insertion"]
 
         # Recorded before batches existed: later repetitions must still sort the same inputs.
-        counters = [(row["comparisons"], row["swaps"], row["movements"]) for row in quick[1:]]
-        self.assertEqual(counters, [("1066", "508", "1582"), ("1041", "534", "1656")])
+        counters = [(row["comparisons"], row["swaps"], row["movements"]) for row in insertion[1:]]
+        self.assertEqual(counters, [("2738", "0", "2842"), ("2817", "0", "2920")])
 
     def test_unwritable_results_exit_nonzero(self):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
