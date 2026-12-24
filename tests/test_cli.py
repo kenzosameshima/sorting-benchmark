@@ -69,6 +69,37 @@ class BenchmarkCliTest(unittest.TestCase):
         radix = next(row for row in rows if row["algorithm"] == "radix")
         self.assertEqual((radix["comparisons"], radix["movements"]), ("0", "800"))  # 4 passes, 2 copies each
 
+    def test_short_sorts_are_timed_in_batches(self):
+        self.run_benchmark("--sizes", "100,999,1000", "--skip-quadratic-after", "999")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            rows = list(csv.DictReader(file))
+
+        batches = {(row["size"], row["status"]): row["batch_size"] for row in rows}
+        self.assertEqual(
+            batches, {("100", "OK"): "40", ("999", "OK"): "4", ("1000", "OK"): "1", ("1000", "SKIPPED"): "NA"}
+        )
+
+    def test_times_of_batches_cover_many_clock_steps(self):
+        self.run_benchmark("--sizes", "1,10,100", "--dataset", "all")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            for row in csv.DictReader(file):
+                measured = float(row["time"]) * int(row["batch_size"])
+                self.assertGreater(float(row["clock_step"]), 0)
+                # The aim is 20 steps; one sort alone covers about 1 on Windows. The margin is for faster machines.
+                self.assertGreaterEqual(measured, 5 * float(row["clock_step"]), row)
+
+    def test_batches_do_not_change_the_counted_inputs(self):
+        self.run_benchmark("--sizes", "100", "--repetitions", "3")
+
+        with open(self.tmp / "results" / "results.csv", newline="") as file:
+            quick = [row for row in csv.DictReader(file) if row["algorithm"] == "quick"]
+
+        # Recorded before batches existed: later repetitions must still sort the same inputs.
+        counters = [(row["comparisons"], row["swaps"], row["movements"]) for row in quick[1:]]
+        self.assertEqual(counters, [("1066", "508", "1582"), ("1041", "534", "1656")])
+
     def test_unwritable_results_exit_nonzero(self):
         (self.tmp / "results" / "results.csv").mkdir(parents=True)
 

@@ -25,6 +25,8 @@ void write_run_row(FILE *file,
                    const char *timestamp,
                    const char *status,
                    double elapsed_seconds,
+                   int batch_size,
+                   double clock_step,
                    const Metrics *metrics);
 void write_skipped_run_row(FILE *file,
                            const SortAlgorithm *algorithm,

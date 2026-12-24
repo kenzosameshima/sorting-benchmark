@@ -180,7 +180,8 @@ void close_result_files(ResultFiles *files) {
 void write_result_headers(const ResultFiles *files) {
   fprintf(files->runs,
           "algorithm,size,rep,seed,dataset_type,timestamp,compiler,flags,status,time,"
-          "comparisons,swaps,movements,library_baseline,time_includes_counters\n");
+          "comparisons,swaps,movements,library_baseline,time_includes_counters,"
+          "batch_size,clock_step\n");
   fprintf(files->summary,
           "algorithm,size,seed,dataset_type,timestamp,compiler,flags,repetitions,status,"
           "time_mean,time_median,time_stddev,time_min,time_max,average_comparisons,average_swaps,"
@@ -196,6 +197,8 @@ void write_run_row(FILE *file,
                    const char *timestamp,
                    const char *status,
                    double elapsed_seconds,
+                   int batch_size,
+                   double clock_step,
                    const Metrics *metrics) {
   write_csv_field(file, algorithm->name);
   fprintf(file, ",%d,%d,%" PRIu32 ",", n, repetition, seed);
@@ -209,12 +212,14 @@ void write_run_row(FILE *file,
   fputc(',', file);
   write_csv_field(file, status);
   fprintf(file,
-          ",%.9f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,0\n",
+          ",%.12f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 ",%d,0,%d,%.12f\n",
           elapsed_seconds,
           metrics->comparisons,
           metrics->swaps,
           metrics->movements,
-          algorithm->is_library_baseline);
+          algorithm->is_library_baseline,
+          batch_size,
+          clock_step);
 }
 
 void write_skipped_run_row(FILE *file,
@@ -236,7 +241,7 @@ void write_skipped_run_row(FILE *file,
   write_csv_field(file, COMPILATION_FLAGS);
   fputc(',', file);
   write_csv_field(file, status);
-  fprintf(file, ",NA,NA,NA,NA,%d,0\n", algorithm->is_library_baseline);
+  fprintf(file, ",NA,NA,NA,NA,%d,0,NA,NA\n", algorithm->is_library_baseline);
 }
 
 void write_summary_row(FILE *file,
@@ -270,7 +275,7 @@ void write_summary_row(FILE *file,
           result->runs);
   write_csv_field(file, "OK");
   fprintf(file,
-          ",%.9f,%.9f,%.9f,%.9f,%.9f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
+          ",%.12f,%.12f,%.12f,%.12f,%.12f,%" PRIu64 ",%" PRIu64 ",%" PRIu64 "\n",
           stats.mean,
           stats.median,
           stats.stddev,
