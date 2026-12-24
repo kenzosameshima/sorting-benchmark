@@ -55,6 +55,23 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
 }
 
+# What the benchmark accepts (src/main.c, src/data/generator.c); a test compares the two.
+INT_MAX = 2**31 - 1
+UINT32_MAX = 2**32 - 1
+MAX_SIZES = 32
+DATASETS = (
+    "random",
+    "sorted",
+    "reversed",
+    "nearly_sorted",
+    "few_unique",
+    "organ_pipe",
+    "sawtooth",
+    "zipf",
+    "wide_range",
+    "all",
+)
+
 
 # ---------------------------------------------------------------------------
 # helpers
@@ -430,12 +447,12 @@ def run_tests(build_dir: Path) -> None:
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--profile", choices=sorted(PROFILES), default="quick")
-    p.add_argument("--seed", type=int, default=42)
+    p.add_argument("--seed", default="42")
     p.add_argument("--processes", type=int, help="how many times to start the benchmark (default: 5; smoke: 1)")
-    p.add_argument("--repetitions", type=int, help="repetitions in each process")
+    p.add_argument("--repetitions", help="repetitions in each process")
     p.add_argument("--sizes", help="comma-separated sizes (overrides profile)")
-    p.add_argument("--dataset", help="dataset type, as in benchmark --dataset")
-    p.add_argument("--skip-quadratic-after", type=int, dest="skip_quadratic_after")
+    p.add_argument("--dataset", help="dataset type: " + ", ".join(DATASETS))
+    p.add_argument("--skip-quadratic-after", dest="skip_quadratic_after")
     p.add_argument("--label", help="run directory name under --out (default: OS, compiler and time)")
     p.add_argument("--force", action="store_true", help="write into the run directory even if it already holds a run")
     p.add_argument("--out", type=Path, default=PROJECT_ROOT / "runs")
@@ -449,6 +466,44 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--skip-tests", action="store_true", help="do not run ctest before benchmarking")
     p.add_argument("--report", action="store_true", help="build the HTML report for this run afterwards")
     return p.parse_args()
+
+
+def parse_number(option: str, text: str, low: int, high: int) -> int:
+    """A number as the benchmark reads it: plain decimal digits, without sign, spaces or underscores."""
+    # Counting the digits first keeps int() away from huge numbers, which newer Pythons refuse to convert.
+    if re.fullmatch(r"[0-9]+", text) and len(text.lstrip("0")) <= len(str(high)) and low <= int(text) <= high:
+        return int(text)
+    raise ValueError(f"{option} must be a whole number from {low} to {high}, not {text!r}")
+
+
+def check_sizes(text: str) -> None:
+    sizes = [parse_number("--sizes values", size, 1, INT_MAX) for size in text.split(",")]
+    if len(sizes) > MAX_SIZES:
+        raise ValueError(f"--sizes takes at most {MAX_SIZES} sizes, not {len(sizes)}")
+    repeated = next((size for size in sizes if sizes.count(size) > 1), None)
+    if repeated is not None:
+        raise ValueError(f"--sizes must all differ, but {repeated} is repeated")
+
+
+def choose_workload(args: argparse.Namespace) -> dict[str, Any]:
+    """The seed and the profile with the options that override it; raises ValueError for an unusable option."""
+    workload = {"seed": parse_number("--seed", args.seed, 0, UINT32_MAX), **PROFILES[args.profile]}
+    if args.processes is not None:
+        if args.processes < 1:
+            raise ValueError("--processes must be at least 1")
+        workload["processes"] = args.processes
+    if args.repetitions is not None:
+        workload["repetitions"] = parse_number("--repetitions", args.repetitions, 1, INT_MAX)
+    if args.sizes is not None:
+        check_sizes(args.sizes)
+        workload["sizes"] = args.sizes
+    if args.dataset is not None:
+        if args.dataset not in DATASETS:
+            raise ValueError(f"--dataset must be one of {', '.join(DATASETS)}, not {args.dataset!r}")
+        workload["dataset"] = args.dataset
+    if args.skip_quadratic_after is not None:
+        workload["skip_quadratic_after"] = parse_number("--skip-quadratic-after", args.skip_quadratic_after, 0, INT_MAX)
+    return workload
 
 
 RESULT_FILES = ("results/results.csv", "results/summary.csv")
@@ -534,22 +589,13 @@ def main() -> int:
     args = parse_args()
     # Check everything that can be checked before spending time on the build.
     try:
+        workload = choose_workload(args)
         pin_cpu, pin_reason = choose_pin_cpu(args.pin)
         compilers = {} if args.skip_build else choose_compilers(args)
     except ValueError as exc:
         print(f"[run_suite] {exc}", file=sys.stderr)
         return 2
     if args.label and not run_dir_is_usable(args.out / args.label, args.force):
-        return 2
-
-    profile = dict(PROFILES[args.profile])
-    for key in ("processes", "repetitions", "sizes", "dataset", "skip_quadratic_after"):
-        value = getattr(args, key)
-        if value is not None:
-            profile[key] = value
-
-    if profile["processes"] < 1:
-        print("[run_suite] --processes must be at least 1", file=sys.stderr)
         return 2
 
     build_dir = args.build_dir or PROJECT_ROOT / "build" / f"suite-{os_tag()}-{Path(args.cc or 'cc').stem}"
@@ -590,15 +636,15 @@ def main() -> int:
 
     bench_args = [
         "--seed",
-        str(args.seed),
+        str(workload["seed"]),
         "--repetitions",
-        str(profile["repetitions"]),
+        str(workload["repetitions"]),
         "--sizes",
-        str(profile["sizes"]),
+        str(workload["sizes"]),
         "--dataset",
-        str(profile["dataset"]),
+        str(workload["dataset"]),
         "--skip-quadratic-after",
-        str(profile["skip_quadratic_after"]),
+        str(workload["skip_quadratic_after"]),
     ]
 
     info: dict[str, Any] = {
@@ -608,7 +654,7 @@ def main() -> int:
         "started_at": started.isoformat(timespec="seconds"),
         "profile": args.profile,
         "benchmark_args": bench_args,
-        "processes": profile["processes"],
+        "processes": workload["processes"],
         "cmake": {
             "build_type": cmake_cache_value(build_dir, "CMAKE_BUILD_TYPE"),
             "generator": cmake_cache_value(build_dir, "CMAKE_GENERATOR"),
@@ -665,12 +711,12 @@ def main() -> int:
             info["pinning"]["cpu"] = None
         with (run_dir / "run.log").open("w", encoding="utf-8", newline="\n") as log_file:
             exit_code = 0
-            for number in range(1, profile["processes"] + 1):
+            for number in range(1, workload["processes"] + 1):
                 cwd = run_dir
-                if profile["processes"] > 1:
+                if workload["processes"] > 1:
                     cwd = run_dir / f"process-{number}"
                     cwd.mkdir(exist_ok=True)
-                    log(f"process {number} of {profile['processes']}")
+                    log(f"process {number} of {workload['processes']}")
                 proc = subprocess.Popen(
                     command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **popen_kwargs
                 )
