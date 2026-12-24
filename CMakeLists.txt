@@ -59,15 +59,18 @@ if(SB_SANITIZE)
   set(SB_SANITIZER_FLAGS -fsanitize=address,undefined -fstack-protector-strong)
 endif()
 
-# Flags recorded in the CSV "flags" column:
-# "<std> <opt> <warnings> <sanitizers>" with spaces replaced by underscores.
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-  set(SB_OPT_FLAGS -O0 -g)
-else()
-  set(SB_OPT_FLAGS -O2)
-endif()
-set(SB_FLAG_LIST -std=c17 ${SB_OPT_FLAGS} ${SB_WARNINGS} ${SB_SANITIZER_FLAGS})
-string(REPLACE ";" "_" SB_FLAGS_STRING "${SB_FLAG_LIST}")
+# C flags recorded in the CSV "flags" column for a build type:
+# "<std> <user> <build type> <warnings> <sanitizers>" with underscores for spaces.
+# The user's flags can hold anything, but the result becomes a C string on a
+# command line, so quotes, backslashes and other special characters also become
+# underscores. Commas stay: the CSV writer quotes the field.
+function(sb_recorded_flags config result)
+  string(TOUPPER "${config}" config)
+  string(STRIP "-std=c17 ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${config}} ${SB_WARNINGS} ${SB_SANITIZER_FLAGS}" flags)
+  string(REGEX REPLACE "[ \t\r\n;]+" "_" flags "${flags}")
+  string(REGEX REPLACE "[^A-Za-z0-9_=+,.:/@-]" "_" flags "${flags}")
+  set(${result} "${flags}" PARENT_SCOPE)
+endfunction()
 
 # ---------------------------------------------------------------------------
 # Sources
@@ -98,7 +101,18 @@ foreach(target sb_uncounted sb_core)
     ${SB_SANITIZER_FLAGS})
 endforeach()
 target_link_options(sb_core PUBLIC ${SB_SANITIZER_FLAGS})
-target_compile_definitions(sb_core PUBLIC "COMPILATION_FLAGS=\"${SB_FLAGS_STRING}\"")
+if(CMAKE_CONFIGURATION_TYPES) # a multi-config generator picks the build type when building
+  set(SB_CONFIGS ${CMAKE_CONFIGURATION_TYPES})
+else()
+  set(SB_CONFIGS ${CMAKE_BUILD_TYPE})
+endif()
+message(STATUS "Compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
+foreach(config IN LISTS SB_CONFIGS)
+  sb_recorded_flags(${config} SB_FLAGS_STRING)
+  target_compile_definitions(sb_core PUBLIC
+    "$<$<CONFIG:${config}>:COMPILATION_FLAGS=\"${SB_FLAGS_STRING}\">")
+  message(STATUS "Build type: ${config}; flags recorded in CSV: ${SB_FLAGS_STRING}")
+endforeach()
 if(NOT WIN32)
   target_link_libraries(sb_core PUBLIC m)
 endif()
@@ -131,6 +145,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME run_suite_script
     COMMAND ${Python3_EXECUTABLE} -m unittest discover
             -s ${CMAKE_CURRENT_SOURCE_DIR}/tests -p test_run_suite.py)
+  # It configures this project again, with the same compilers.
+  set_tests_properties(run_suite_script PROPERTIES
+    ENVIRONMENT "CC=${CMAKE_C_COMPILER};CXX=${CMAKE_CXX_COMPILER}")
   add_test(NAME benchmark_cli
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cli.py)
   set_tests_properties(benchmark_cli PROPERTIES
@@ -161,6 +178,3 @@ add_custom_target(lint
           --suppress=checkersReport --inline-suppr --error-exitcode=1 --quiet src/ tests/
   WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
   COMMENT "cppcheck (needs cppcheck on PATH)")
-
-message(STATUS "Compiler: ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
-message(STATUS "Build type: ${CMAKE_BUILD_TYPE}; flags recorded in CSV: ${SB_FLAGS_STRING}")
