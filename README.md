@@ -22,6 +22,37 @@ reporting.
 - Fair benchmark methodology: one base dataset is generated per repetition and
   copied for every algorithm before sorting.
 
+## Results
+
+Median time of one sort, from an `academic` run (5 processes of 10 repetitions, seed 42)
+on an AMD Ryzen 7 9800X3D, Ubuntu 26.04 under WSL2, gcc 15.2.0 `-O2`:
+
+| Algorithm | random, n = 1,000 | random, n = 10,000 | random, n = 100,000 | sorted, n = 10,000 |
+| --- | ---: | ---: | ---: | ---: |
+| radix | 4.97 µs | 44.1 µs | 458 µs | 63.6 µs |
+| std_sort | 26.2 µs | 333 µs | 3.80 ms | 57.7 µs |
+| quick | 36.1 µs | 452 µs | 4.44 ms | 561 µs |
+| std_stable_sort | 29.6 µs | 380 µs | 4.68 ms | 27.4 µs |
+| merge | 36.8 µs | 483 µs | 5.74 ms | 110 µs |
+| shell | 35.2 µs | 514 µs | 6.48 ms | 32.7 µs |
+| heap | 39.2 µs | 510 µs | 6.54 ms | 314 µs |
+| qsort | 50.9 µs | 670 µs | 8.00 ms | 108 µs |
+| quick_naive | 30.0 µs | 360 µs | not run | 14.0 ms |
+| insertion | 82.9 µs | 5.77 ms | not run | 7.31 µs |
+| bubble | 404 µs | 30.6 ms | not run | 14.5 ms |
+| selection | 861 µs | 88.9 ms | not run | 88.7 ms |
+
+- `radix` never compares elements, which is why it is the fastest on random data.
+- `quick` is slower on sorted data than on random data. Its partition leaves the right
+  part of a sorted input with the smallest key at the end, so the median of three then
+  picks one of the smallest keys and splits off only a few elements at a time.
+- Quadratic algorithms are not run above n = 10,000.
+
+Times depend on the machine, so compare them only within one run. This is the chart for
+the same run in the report that `run_suite.py --report` generates:
+
+![Median time against input size for the 12 algorithms on random data, on logarithmic scales](docs/report.png)
+
 ## Project Structure
 
 - include/: shared headers
@@ -40,6 +71,7 @@ reporting.
 - CMakeLists.txt, CMakePresets.json: build system
 - .github/workflows/ci.yml: CI on Ubuntu, Windows and macOS
 - results/: generated CSV output of a direct `./benchmark` run
+- docs/: images used in this README
 - runs/: one directory per `run_suite.py` run (CSV, `run_info.json`, log; git-ignored)
 
 ## Build Requirements
