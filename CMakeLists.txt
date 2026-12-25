@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(sorting_benchmark VERSION 1.0 LANGUAGES C CXX)
+project(sorting_benchmark VERSION 2.0.0 LANGUAGES C CXX)
 
 # ---------------------------------------------------------------------------
 # Options
