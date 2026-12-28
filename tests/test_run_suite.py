@@ -173,7 +173,19 @@ class RecordedFlagsTests(unittest.TestCase):
             ("RelWithDebInfo", "", "-O2_-g_-DNDEBUG"),
             ("MinSizeRel", "", "-Os_-DNDEBUG"),
             ("Release", " -fno-common  -Wl,-z,now", "-fno-common_-Wl,-z,now_-O2"),
-            ("Release", r'-DSB_NOTE="a\b"', "-DSB_NOTE=_a_b__-O2"),
+            ("Release", r"-DSB_NOTE=\"a*b\"", "-DSB_NOTE=__a_b___-O2"),
+            # Paths can hold the user name.
+            (
+                "Release",
+                (
+                    '-DSB_A="x y" -I/opt/a -I"/home/Alice Smith/inc" -I /home/alice/inc -ffile-prefix-map=/home/alice=. '
+                    r'-Wl,-rpath,/home/alice/lib,-z,now -I"C:\Users\alice\inc" -IC:/Users/alice/inc -I../alice -fno-common'
+                ),
+                (
+                    "-DSB_A=_x_y__-IPATH_-IPATH_-I_PATH_-ffile-prefix-map=PATH=."
+                    "_-Wl,-rpath,PATH,-z,now_-IPATH_-IPATH_-I..PATH_-fno-common_-O2"
+                ),
+            ),
         ):
             with self.subTest(build_type=build_type, user_flags=user_flags):
                 command = ["cmake", "-S", str(SCRIPTS.parent), "-B", tmp.name, "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"]
@@ -186,7 +198,7 @@ class RecordedFlagsTests(unittest.TestCase):
                 match = re.search(r'COMPILATION_FLAGS=\\?"([^"\\]*)\\?"', compile_command)
                 assert match is not None, compile_command
                 self.assertEqual(match.group(1), f"-std=c17_{expected}_{self.WARNINGS}")
-                if "NOTE" not in user_flags:  # the only one whose characters are replaced
+                if not re.search(r'["/]', user_flags):  # nothing in them is replaced
                     self.assertLessEqual(set(match.group(1).split("_")), set(compile_command.split()))
 
 
@@ -263,9 +275,24 @@ class MainTests(unittest.TestCase):
     def test_run_info_records_both_compilers(self) -> None:
         self.use_compilers("/fake/clang", "/fake/clang++")
         info = self.run_main()
-        self.assertEqual((info["compiler"]["path"], info["compiler"]["id"]), ("/fake/clang", "clang"))
-        self.assertEqual((info["cxx_compiler"]["path"], info["cxx_compiler"]["id"]), ("/fake/clang++", "clang"))
+        self.assertEqual((info["compiler"]["executable"], info["compiler"]["id"]), ("clang", "clang"))
+        self.assertEqual((info["cxx_compiler"]["executable"], info["cxx_compiler"]["id"]), ("clang++", "clang"))
         self.assertEqual(info["cxx_compiler"]["version"], "21.1.8")
+
+    def test_run_info_records_no_compiler_directory(self) -> None:
+        for cc, cxx in (
+            ("/fake/home/alice/bin/mycc", "/fake/home/alice/bin/my++"),
+            (r"C:\Users\alice\bin\mycc.exe", "C:/Users/alice/bin/my++.exe"),
+        ):
+            with self.subTest(cc=cc):
+                self.use_compilers(cc, cxx)
+                # No program answers to these names, so the id falls back to the file name.
+                with mock.patch.object(self, "run_capture", lambda command, cwd=None: None):
+                    info = self.run_main()
+                recorded = [info["compiler"], info["cxx_compiler"]]
+                self.assertNotIn("alice", json.dumps(recorded))
+                self.assertEqual([c["id"] for c in recorded], ["mycc", "my++"])
+                self.assertEqual([c["executable"].split(".")[0] for c in recorded], ["mycc", "my++"])
 
     def test_generic_driver_names_are_identified_by_their_banner(self) -> None:
         self.use_compilers("/fake/cc", "/fake/c++")
@@ -295,6 +322,9 @@ class MainTests(unittest.TestCase):
                 self.use_compilers(cc, cxx)
                 self.run_main()
                 self.assertEqual("warning" in self.stderr.getvalue(), mixed)
+                if mixed:  # shown only locally, so the full paths stay
+                    self.assertIn(f"({cc})", self.stderr.getvalue())
+                    self.assertIn(f"({cxx})", self.stderr.getvalue())
 
     def write_results(self, rows: str) -> None:
         results = self.tmp / "runs" / "x" / "results"

@@ -312,7 +312,8 @@ Notes:
   inputs, and the counters describe the first one. The detailed CSV records `rep`, `seed`, and `dataset_type` to
   make this pairing explicit.
 - `flags` holds the C flags of the build type in use, `CMAKE_C_FLAGS` included, joined by
-  `_`. Quotes, backslashes and other special characters in them also become `_`.
+  `_`. Quotes, backslashes and other special characters in them also become `_`,
+  and each path becomes `PATH`, since it can hold the user name.
 - `time_includes_counters` is always `0`. Files without the column come from versions
   that updated the counters inside the timed region.
 - `batch_size` is the number of sorts timed together and `time` the average of one of

@@ -575,6 +575,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.run_main(str(run), "--markdown", str(self.tmp / "s.md"))[0], 0)
         self.assertEqual(br.load_run(run)["info"].keys() & sections.keys(), set())
 
+    def test_compiler_path_of_an_older_run_info_stays_out_of_the_report(self) -> None:
+        sections = {
+            "compiler": {"path": "/home/alice/bin/gcc", "id": "gcc"},
+            "cxx_compiler": {"path": r"C:\Users\alice\bin\g++.exe", "id": "gcc"},
+        }
+        run = write_run(self.tmp / "a", make_rows(), info=sections)
+        self.assertEqual(self.run_main(str(run))[0], 0)
+        html = (self.tmp / "report.html").read_text(encoding="utf-8")
+        self.assertNotIn("alice", html)
+
+    def test_paths_in_the_flags_of_older_csv_files_stay_out_of_the_report(self) -> None:
+        for flags, expected in (
+            ("-std=c17_-I/home/alice/my_include_-O2", "-std=c17_-IPATH_-O2"),
+            ("-ffile-prefix-map=/home/alice/src=._-O2", "-ffile-prefix-map=PATH=._-O2"),
+            ("-I_C:_Users_alice_include__-O2", "-I_PATH_-O2"),  # quotes and backslashes became "_"
+            ("-Wl,-z,now_-O2", "-Wl,-z,now_-O2"),
+        ):
+            with self.subTest(flags=flags):
+                run = write_run(self.tmp / "a", [{**row, "flags": flags} for row in make_rows()])
+                self.assertEqual(br.load_run(run)["meta"]["flags"], expected)
+
     def test_markdown_escapes_untrusted_text(self) -> None:
         info = {
             "display_name": "evil`|\nrow",

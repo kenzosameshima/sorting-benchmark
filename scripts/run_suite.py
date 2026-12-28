@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import ntpath
 import os
 import platform
 import re
@@ -221,14 +222,16 @@ def compiler_family(banner: str) -> str | None:
 def compiler_info(build_dir: Path, language: str = "C") -> dict[str, Any]:
     """Describe the compiler CMake uses for a language ("C" or "CXX")."""
     cc = cmake_cache_value(build_dir, f"CMAKE_{language}_COMPILER")
-    info: dict[str, Any] = {"path": cc}
+    # No directory: run_info.json ends up in the report, and a path can hold the user name.
+    # ntpath splits on both "\\" and "/", on every OS.
+    info: dict[str, Any] = {"executable": ntpath.basename(cc) if cc else None}
     if not cc:
         return info
     banner = run_capture([cc, "--version"]) or ""
     info["banner"] = banner.splitlines()[0] if banner else None
     info["target"] = run_capture([cc, "-dumpmachine"])
     info["version"] = run_capture([cc, "-dumpfullversion"]) or run_capture([cc, "-dumpversion"])
-    info["id"] = compiler_family(banner) or Path(cc).stem
+    info["id"] = compiler_family(banner) or Path(info["executable"]).stem
     if info["id"] == "clang":  # its -dumpversion may report the emulated GCC version
         version_match = re.search(r"version\s+([\d.]+)", banner)
         if version_match:
@@ -621,9 +624,11 @@ def main() -> int:
 
     compiler, cxx_compiler = compiler_info(build_dir), compiler_info(build_dir, "CXX")
     if {compiler.get("id"), cxx_compiler.get("id")} == {"gcc", "clang"}:
+        # Printed only here, never saved, so the full paths are shown.
+        cc, cxx = (cmake_cache_value(build_dir, f"CMAKE_{language}_COMPILER") for language in ("C", "CXX"))
         print(
-            f"[run_suite] warning: C is compiled with {compiler['id']} ({compiler['path']}) but C++ with "
-            f"{cxx_compiler['id']} ({cxx_compiler['path']}): std_sort and std_stable_sort are not comparable "
+            f"[run_suite] warning: C is compiled with {compiler['id']} ({cc}) but C++ with "
+            f"{cxx_compiler['id']} ({cxx}): std_sort and std_stable_sort are not comparable "
             "with the C algorithms. Use --cxx to choose the C++ compiler.",
             file=sys.stderr,
         )
