@@ -3,6 +3,8 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include "utils.h"
+
 static int compare_doubles(const void *left, const void *right) {
   double a = *(const double *)left;
   double b = *(const double *)right;
@@ -19,7 +21,7 @@ TimeStats calculate_time_stats(const double times[], int count) {
     return stats;
   }
 
-  sorted = malloc((size_t)count * sizeof(double));
+  sorted = checked_malloc_array((size_t)count, sizeof(double));
   if (!sorted) {
     return stats;
   }
@@ -71,7 +73,7 @@ int initialize_algorithm_results(AlgorithmResult results[],
                                  int repetitions) {
   for (int i = 0; i < algorithm_count; i++) {
     reset_algorithm_result(&results[i]);
-    results[i].times = malloc((size_t)repetitions * sizeof(double));
+    results[i].times = checked_malloc_array((size_t)repetitions, sizeof(double));
     if (!results[i].times) {
       free_algorithm_results(results, i);
       return 0;
