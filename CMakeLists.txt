@@ -64,10 +64,22 @@ endif()
 # The user's flags can hold anything, but the result becomes a C string on a
 # command line, so quotes, backslashes and other special characters also become
 # underscores. Commas stay: the CSV writer quotes the field.
+# Paths become PATH, because they can hold the user name and results are shared.
 function(sb_recorded_flags config result)
   string(TOUPPER "${config}" config)
   string(STRIP "-std=c17 ${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${config}} ${SB_WARNINGS} ${SB_SANITIZER_FLAGS}" flags)
-  string(REGEX REPLACE "[ \t\r\n;]+" "_" flags "${flags}")
+  # Brackets and semicolons would break the list of words. A word can hold quoted spaces.
+  string(REGEX REPLACE "[][]" "_" flags "${flags}")
+  string(REPLACE ";" " " flags "${flags}")
+  string(REGEX MATCHALL "(\\\\.|\"[^\"]*\"|'[^']*'|[^ \t\r\n])+" words "${flags}")
+  set(flags "")
+  foreach(word IN LISTS words)
+    # From the first separator, drive letter or ~ up to "=", "," or the end of the word.
+    string(REGEX REPLACE "[\"']?([A-Za-z]:[/\\]|/|\\\\[^\"' ]|~)[^=,]*" "PATH" word "${word}")
+    string(APPEND flags " ${word}")
+  endforeach()
+  string(STRIP "${flags}" flags)
+  string(REGEX REPLACE "[ \t\r\n]+" "_" flags "${flags}")
   string(REGEX REPLACE "[^A-Za-z0-9_=+,.:/@-]" "_" flags "${flags}")
   set(${result} "${flags}" PARENT_SCOPE)
 endfunction()

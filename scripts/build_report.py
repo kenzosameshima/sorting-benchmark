@@ -248,6 +248,8 @@ def load_info(path: Path) -> dict[str, Any]:
             del info[section]
         elif not isinstance(info.get(section, {}), dict):
             raise SystemExit(f"error: {path}: {section} must be an object")
+    for section in ("compiler", "cxx_compiler"):
+        info.get(section, {}).pop("path", None)  # older files have it, and it can hold the user name
     for expected, (types, fields) in INFO_FIELDS.items():
         for field in fields:
             section, _, name = field.rpartition(".")
@@ -312,6 +314,11 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
         raise SystemExit(f"error: {path}:{line}: {exc}") from None
 
 
+def without_paths(flags: str) -> str:
+    """The flags column with PATH for each path, as CMakeLists.txt writes it now; older files hold the user's paths."""
+    return re.sub(r"(?:[A-Za-z]:(?=[/_])|/).*?(?=_-|[=,]|$)", "PATH", flags)
+
+
 def load_run(path: Path) -> dict[str, Any]:
     results_paths, info_path = find_run_files(path)
     info = load_info(info_path) if info_path else {}
@@ -331,6 +338,7 @@ def load_run(path: Path) -> dict[str, Any]:
             raise SystemExit(f"error: {results_path}:{line}: duplicate row for {cell_id(*key)} rep {record['rep']}")
         seen.add((*key, process, record["rep"]))
         meta = {name: value or record[name] for name, value in meta.items()}
+        meta["flags"] = without_paths(meta["flags"])
         flag = record.get("library_baseline")
         if flag == "1" or (flag is None and record["algorithm"] in LEGACY_LIBRARY_BASELINES):
             library_baselines.add(record["algorithm"])
