@@ -248,6 +248,28 @@ static int test_statistics_module(void) {
          stats.stddev > 0.0;
 }
 
+static int test_checked_malloc_array(void) {
+  double *values;
+  int ok;
+
+  /* 2 * (SIZE_MAX / 2 + 2) wraps around to 2 bytes, which malloc would grant. */
+  void *wrapped = checked_malloc_array(SIZE_MAX / 2U + 2U, 2U);
+  ok = wrapped == NULL;
+  free(wrapped);
+
+  values = checked_malloc_array(4U, sizeof(*values));
+  if (!values) {
+    return 0;
+  }
+  for (int i = 0; i < 4; i++) {
+    values[i] = (double)i;
+  }
+  ok = ok && almost_equal(values[0] + values[3], 3.0);
+  free(values);
+
+  return ok;
+}
+
 static int test_registry_module(void) {
   size_t count = 0U;
   const SortAlgorithm *algorithms = get_sort_algorithms(&count);
@@ -796,6 +818,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_statistics_module()) {
     fprintf(stderr, "Failure: statistics module.\n");
+    failures++;
+  }
+
+  if (!test_checked_malloc_array()) {
+    fprintf(stderr, "Failure: checked_malloc_array.\n");
     failures++;
   }
 
