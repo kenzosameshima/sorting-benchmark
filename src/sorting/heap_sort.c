@@ -1,6 +1,11 @@
 #include "common.h"
 
 static void heapify(Image arr[], int n, int i, Metrics *metrics) {
+  /* A leaf has no children. Returning here also keeps 2 * i + 2 within int. */
+  if (i >= n / 2) {
+    return;
+  }
+
   int largest = i;
   int l = 2 * i + 1;
   int r = 2 * i + 2;
