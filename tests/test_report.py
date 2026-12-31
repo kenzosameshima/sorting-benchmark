@@ -6,6 +6,7 @@ import contextlib
 import csv
 import io
 import json
+import math
 import os
 import sys
 import tempfile
@@ -82,6 +83,19 @@ def write_text_py38(self: Path, data: str, encoding: str | None = None, errors: 
         return handle.write(data)
 
 
+def embedded_expression(html: str) -> tuple[str, str]:
+    """The JSON.parse("...") expression of the page and the text that its string literal holds."""
+    start = html.index("const DATA = JSON.parse(") + len("const DATA = ")
+    text, end = json.JSONDecoder().raw_decode(html, start + len("JSON.parse("))
+    if html[end : end + 2] != ");":
+        raise ValueError("JSON.parse takes more than one string literal")
+    return html[start : end + 1], text
+
+
+def embedded_data(html: str) -> dict:
+    return json.loads(embedded_expression(html)[1])
+
+
 class StatisticsTests(unittest.TestCase):
     def test_t_critical_table_and_tail(self) -> None:
         self.assertAlmostEqual(br.t_critical(1), 12.706)
@@ -105,6 +119,41 @@ class StatisticsTests(unittest.TestCase):
     def test_percentile_interpolates(self) -> None:
         self.assertAlmostEqual(br.percentile([1, 2, 3, 4, 5], 0.25), 2.0)
         self.assertAlmostEqual(br.percentile([1, 2], 0.5), 1.5)
+
+    # One time per process, chosen by its logarithm: unequal sizes and unequal variances.
+    TIMES_A = tuple(math.exp(x) for x in (0.0, 0.2, 0.4))  # logs: mean 0.2, variance 0.04
+    TIMES_B = tuple(math.exp(1.0 + 0.15 * k) for k in range(7))  # logs: mean 1.45, variance 0.105
+
+    def assert_values(self, actual: tuple, expected: tuple) -> None:
+        self.assertEqual(len(actual), len(expected))
+        for value, wanted in zip(actual, expected):
+            self.assertAlmostEqual(value, wanted, places=3)
+
+    def test_ratio_interval_for_unequal_groups_and_variances(self) -> None:
+        # Welch, worked by hand: squared error 0.04/3 + 0.105/7 = 0.028333, degrees of freedom 6.35, so 6.
+        # t(0.975, 6) = 2.447 from a printed table: exp(1.25 -+ 2.447 * sqrt(0.028333)).
+        self.assert_values(br.ratio_ci(self.TIMES_A, self.TIMES_B), (2.3120, 5.2693))
+        self.assert_values(br.ratio_ci(self.TIMES_B, self.TIMES_A), (1 / 5.2693, 1 / 2.3120))
+
+    def test_geometric_mean_interval_uses_student_t(self) -> None:
+        # Worked by hand: exp(mean -+ t * sqrt(variance / n)) of the logarithms,
+        # with t(0.975, 2) = 4.303 and t(0.975, 6) = 2.447 from a printed table.
+        self.assert_values(br.geometric_mean_ci(self.TIMES_A), (1.2214, 0.7431, 2.0075))
+        self.assert_values(br.geometric_mean_ci(self.TIMES_B), (4.2631, 3.1592, 5.7528))
+
+    def test_bootstrap_interval_runs_from_the_2_5th_to_the_97_5th_percentile(self) -> None:
+        class NumberedSamples:
+            """The median of the n-th resample is n."""
+
+            drawn = 0
+
+            def choices(self, values: list, k: int) -> list:
+                self.drawn += 1
+                return [self.drawn] * k
+
+        # 41 medians, 1 to 41: 2.5% of the 40 steps between them is one step in from each end.
+        with mock.patch.object(br, "BOOTSTRAP_ROUNDS", 41):
+            self.assert_values(br.bootstrap_paired_ci([1.0] * 5, NumberedSamples()), (2.0, 40.0))
 
 
 class ReportTests(unittest.TestCase):
@@ -163,6 +212,22 @@ class ReportTests(unittest.TestCase):
         ratio = self.compare_scales([1.0, 1.0, 1.0], [1.03, 1.03, 1.03])
         self.assertGreater(ratio["lo"], 1.0)
         self.assertFalse(ratio["different"])
+
+    def test_clearly_faster_run_is_different_as_a_slower_one_is(self) -> None:
+        for factor in (2.0, 0.5):
+            with self.subTest(factor=factor):
+                ratio = self.compare_scales([1.0, 1.1, 1.21], [factor, factor * 1.1, factor * 1.21])
+                self.assertAlmostEqual(ratio["ratio"], factor, places=6)
+                self.assertTrue(ratio["different"])
+
+    def test_difference_has_to_reach_the_smallest_effect(self) -> None:
+        narrow = (1.0, 1.0001, 0.9999)
+        for factor, different in ((1.049, False), (1.051, True), (1 / 1.049, False), (1 / 1.051, True)):
+            with self.subTest(factor=factor):
+                ratio = self.compare_scales(list(narrow), [scale * factor for scale in narrow])
+                self.assertAlmostEqual(ratio["ratio"], factor, places=4)
+                self.assertTrue(ratio["lo"] > 1.0 or ratio["hi"] < 1.0)  # the interval alone would call it
+                self.assertEqual(ratio["different"], different)
 
     def test_too_few_processes_give_a_ratio_without_an_interval(self) -> None:
         ratio = self.compare_scales([1.0, 1.0], [2.0, 2.0, 2.0])
@@ -300,7 +365,13 @@ class ReportTests(unittest.TestCase):
         self.assertIsNone(run["cells"]["quick|random|100"]["clock_steps"])
 
     def test_bad_batch_columns_are_rejected(self) -> None:
-        for batch_size, clock_step in (("0", "0.0000001"), ("x", "0.0000001"), ("40", "nan"), ("40", "0")):
+        for batch_size, clock_step in (
+            ("0", "0.0000001"),
+            ("x", "0.0000001"),
+            ("40", "nan"),
+            ("40", "0"),
+            ("40", "1e-320"),
+        ):
             with self.subTest(batch_size=batch_size, clock_step=clock_step):
                 run = self.timed_run("a", "0.000000200", batch_size, clock_step)
                 with self.assertRaisesRegex(SystemExit, r"results\.csv:2: invalid (batch_size|clock_step)"):
@@ -399,15 +470,55 @@ class ReportTests(unittest.TestCase):
         payload = self.payload(run / "results" / "results.csv")
         self.assertEqual(len(payload["runs"]), 1)
 
-    def test_csv_in_the_current_directory_has_a_name(self) -> None:
-        run = write_run(self.tmp / "a", make_rows(), "a")
+    def names(self, *inputs: Path) -> list[str]:
+        return [run["name"] for run in self.payload(*inputs)["runs"]]
+
+    def bare_run(self, name: str) -> Path:
+        """A run directory without run_info.json that also has a results.csv at its top."""
+        run = write_run(self.tmp / name, make_rows())
+        (run / "run_info.json").unlink()
+        (run / "results.csv").write_bytes((run / "results" / "results.csv").read_bytes())
+        return run
+
+    def test_runs_without_run_info_are_named_after_their_directory(self) -> None:
+        laptop, server = self.bare_run("laptop"), self.bare_run("server")
+        for parts in (("results",), ("results.csv",), ("results", "results.csv")):
+            with self.subTest(parts=parts):
+                self.assertEqual(self.names(laptop.joinpath(*parts), server.joinpath(*parts)), ["laptop", "server"])
+
+    def test_relative_input_without_run_info_is_named_after_its_directory(self) -> None:
+        run = self.bare_run("laptop")
         previous = os.getcwd()
-        os.chdir(run / "results")
-        try:
-            loaded = br.load_run(Path("results.csv"))
-        finally:
-            os.chdir(previous)  # before tearDown: Windows cannot delete the current directory
-        self.assertEqual(loaded["name"], "results.csv")
+        for directory, text in (
+            (run, "."),
+            (run, "results"),
+            (run, "results.csv"),
+            (run, "results/results.csv"),
+            (run / "results", "."),
+            (run / "results", "results.csv"),
+        ):
+            with self.subTest(directory=directory.name, text=text):
+                os.chdir(directory)
+                try:
+                    names = self.names(Path(text))
+                finally:
+                    os.chdir(previous)  # before tearDown: Windows cannot delete the current directory
+                self.assertEqual(names, ["laptop"])
+
+    def test_results_in_the_home_directory_do_not_show_the_user_name(self) -> None:
+        home = self.bare_run("alice")
+        with mock.patch.dict(os.environ, {"HOME": str(home), "USERPROFILE": str(home)}):
+            for text in ("results", "results.csv", "results/results.csv"):
+                with self.subTest(text=text):
+                    self.assertEqual(self.names(home / text), ["results"])
+
+    def test_equal_names_are_numbered(self) -> None:
+        first, second = self.bare_run("x/laptop"), self.bare_run("y/laptop")
+        self.assertEqual(self.names(first / "results", second / "results"), ["laptop", "laptop #2"])
+        info = {"display_name": "pc"}
+        a, b = write_run(self.tmp / "a", make_rows(), "a", info), write_run(self.tmp / "b", make_rows(), "b", info)
+        self.assertEqual(self.names(a, b), ["pc (a)", "pc (b)"])
+        self.assertEqual(self.names(a, a), ["pc (a)", "pc (a) #2"])
 
     def test_main_writes_html_and_markdown_with_lf_on_python_38(self) -> None:
         run = write_run(self.tmp / "a", make_rows(), "my-run")
@@ -485,13 +596,56 @@ class ReportTests(unittest.TestCase):
         for fragment in fragments:
             self.assertIn(fragment, message)
 
+    def assert_harmless(self, text: str) -> None:
+        """No control characters, and no line that GitHub would read as a workflow command."""
+        for line in text.split("\n"):
+            self.assertEqual([c for c in line if c < " " or "\x7f" <= c <= "\x9f" or c in "\u2028\u2029"], [], line)
+            self.assertFalse(line.lstrip().startswith("::"), line)
+            self.assertNotIn("##[", line)
+
+    def test_names_from_input_files_cannot_forge_lines_on_stderr(self) -> None:
+        name = "pc\n::error::forged\r\x1b[31m\x9b\u2028##[error]end"
+
+        def rows(shift: int) -> list[dict]:
+            # An indented detail line starts with the algorithm name.
+            renamed = make_rows(comparisons_shift=shift)
+            renamed = [{**r, "algorithm": "::error::algo"} if r["algorithm"] == "bubble" else r for r in renamed]
+            return renamed + [{**make_rows()[0], "algorithm": "a\n::warning::b\x07", "status": "INVALID"}]
+
+        a = write_run(self.tmp / "a", rows(0), info={"display_name": name})
+        b = write_run(self.tmp / "b", rows(1), "b")
+        code, errors = self.run_main(str(a), str(b), "--fail-on-mismatch")
+        self.assertEqual(code, 3)
+        self.assert_harmless(errors)
+        self.assertIn("INVALID: pc?::error::forged??[31m??# #[error]end: 1 repetition(s)", errors)
+        self.assertIn("rep 1: (1001, 10, 30) vs (1002, 10, 30)", errors)
+
+    def test_error_message_that_quotes_a_name_from_a_file_stays_on_one_line(self) -> None:
+        rows = [{**make_rows()[0], "algorithm": "q\n::error::x\x1b[2J"}] * 2
+        with self.assertRaises(SystemExit) as caught:
+            self.run_main(str(write_run(self.tmp / "a", rows)))
+        message = str(caught.exception.code)
+        self.assert_harmless(message)
+        self.assertIn("duplicate row for q?::error::x?[2J|random|100 rep 1", message)
+
     def test_html_comment_and_script_in_run_info_stay_inside_the_data(self) -> None:
         name = "<!--<script> __REPORT_TITLE__"
         run = write_run(self.tmp / "a", make_rows(), name)
         html = br.render_html(br.build_payload([br.load_run(run)], "quick", 'say "hi"'))
-        script = html[html.index("const DATA = ") + len("const DATA = ") :]
         self.assertNotIn("<!--<script>", html)
-        self.assertEqual(json.JSONDecoder().raw_decode(script)[0]["runs"][0]["name"], name)
+        self.assertEqual(embedded_data(html)["runs"][0]["name"], name)
+
+    def test_data_is_parsed_from_a_string_that_keeps_every_key_and_character(self) -> None:
+        # In an object literal a "__proto__" key would set the prototype instead.
+        name = "\u00e9 \u6f22 \U0001f600 \u2028 \u2029 \" ' \\ \\u003c </script> ${x} `"
+        info = {"__proto__": {"cpu": 1}, "display_name": name}
+        run = write_run(self.tmp / "a", make_rows(), info=info)
+        html = br.render_html(br.build_payload([br.load_run(run)], "quick", "T"))
+        loaded = embedded_data(html)["runs"][0]
+        self.assertEqual((loaded["name"], loaded["info"]["__proto__"]), (name, {"cpu": 1}))
+        expression = embedded_expression(html)[0]
+        self.assertNotIn("<", expression)
+        self.assertEqual([c for c in expression if not " " <= c <= "~"], [])  # no raw U+2028 or line break
 
     def test_bad_csv_values_name_the_file_and_line(self) -> None:
         for column, value in (
@@ -595,6 +749,41 @@ class ReportTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 run = write_run(self.tmp / "a", [{**row, "flags": flags} for row in make_rows()])
                 self.assertEqual(br.load_run(run)["meta"]["flags"], expected)
+
+    def test_differences_between_runs_are_warnings(self) -> None:
+        base = {"system": {"cpu_model": "cpu A"}, "git": {"dirty": False}, "exit_code": 0}
+
+        def warnings(columns: dict, info: dict) -> str:
+            a = write_run(self.tmp / "a", make_rows(), "a", base)
+            b = write_run(self.tmp / "b", [{**row, **columns} for row in make_rows()], "b", {**base, **info})
+            payload = self.payload(a, b)
+            return " ".join(payload["warnings"] + [w for run in payload["runs"] for w in run["warnings"]])
+
+        equal = warnings({}, {})
+        for expected, columns, info in (
+            ("different seeds", {"seed": 43}, {}),
+            ("different compilers", {"compiler": "clang"}, {}),
+            ("different compilers", {}, {"compiler": {"banner": "gcc 15"}}),
+            ("different compilation flags", {"flags": "-O3"}, {}),
+            ("different CPUs", {}, {"system": {"cpu_model": "cpu B"}}),
+            ("uncommitted changes", {}, {"git": {"dirty": True}}),
+            ("exited with code 3", {}, {"exit_code": 3}),
+        ):
+            with self.subTest(expected=expected, columns=columns, info=info):
+                self.assertNotIn(expected, equal)
+                self.assertIn(expected, warnings(columns, info))
+
+    def test_markdown_table_shows_second_over_first_run_for_sizes_from_1000(self) -> None:
+        def sized(small: float, large: float) -> list[dict]:
+            rows = [{**row, "size": 999} for row in make_rows(small)]
+            return rows + [{**row, "size": 1000} for row in make_rows(large)]
+
+        a = write_run(self.tmp / "a", sized(1.0, 1.0), "a")
+        b = write_run(self.tmp / "b", sized(8.0, 2.0), "b")
+        markdown = br.render_markdown(self.payload(a, b))
+        self.assertIn("### Median time ratio: b / a", markdown)
+        table = [line for line in markdown.splitlines() if line.startswith(("| bubble |", "| quick |"))]
+        self.assertEqual(table, ["| bubble | 2.00 | 1 | 0 |", "| quick | 2.00 | 1 | 0 |"])
 
     def test_markdown_escapes_untrusted_text(self) -> None:
         info = {

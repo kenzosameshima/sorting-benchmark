@@ -20,6 +20,7 @@ import argparse
 import csv
 import json
 import math
+import os
 import random
 import re
 import statistics
@@ -305,7 +306,7 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
                     for column, parse, limit in (("batch_size", int, 2**31), ("clock_step", float, MAX_SECONDS)):
                         text = record.get(column)
                         record[column] = parse_field(record, column, parse, limit) if text is not None else None
-                        if record[column] == 0:
+                        if text is not None and record[column] < MIN_SECONDS:  # 0, or a step that overflows a ratio
                             raise ValueError(f"invalid {column} {text!r}")
                     for column in ("comparisons", "swaps", "movements"):
                         record[column] = parse_field(record, column, int, 2**64)
@@ -317,6 +318,18 @@ def read_rows(path: Path) -> Iterator[tuple[int, dict[str, Any]]]:
 def without_paths(flags: str) -> str:
     """The flags column with PATH for each path, as CMakeLists.txt writes it now; older files hold the user's paths."""
     return re.sub(r"(?:[A-Za-z]:(?=[/_])|/).*?(?=_-|[=,]|$)", "PATH", flags)
+
+
+def directory_name(directory: Path) -> str:
+    """The name of a run's directory, not counting a results/ directory inside it."""
+    for candidate in (directory, directory.resolve()):  # "." and "results" do not name it
+        if candidate.name == "results":
+            candidate = candidate.parent
+        if os.path.realpath(candidate) == os.path.realpath(os.path.expanduser("~")):
+            return "results"  # the name of the home directory is the user's
+        if candidate.name not in ("", ".."):
+            return candidate.name
+    return ""
 
 
 def load_run(path: Path) -> dict[str, Any]:
@@ -352,8 +365,13 @@ def load_run(path: Path) -> dict[str, Any]:
         else:
             skipped[key] = skipped.get(key, 0) + 1
 
-    label = info.get("label") or (path.parent.name if path.is_file() and path.parent.name != "results" else path.name)
-    label = label or str(path)  # a relative path may have no directory name
+    if info_path:
+        label = info.get("label") or (
+            path.parent.name if path.is_file() and path.parent.name != "results" else path.name
+        )
+    else:
+        label = directory_name(path.parent if path.is_file() else path)
+    label = label or str(path)  # a relative path or a root may have no directory name
     name = info.get("display_name") or label
     return {
         "path": str(path),
@@ -620,8 +638,16 @@ def unique_names(runs: list[dict[str, Any]]) -> None:
     for run in runs:
         seen[run["name"]] = seen.get(run["name"], 0) + 1
     for run in runs:
-        if seen[run["name"]] > 1:
+        if seen[run["name"]] > 1 and run["info"]:  # without run_info.json the name is the label
             run["name"] = f"{run['name']} ({run['label']})"
+    taken: set[str] = set()
+    for run in runs:
+        name, number = run["name"], 1
+        while name in taken:
+            number += 1
+            name = f"{run['name']} #{number}"
+        run["name"] = name
+        taken.add(name)
 
 
 def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict[str, Any]:
@@ -746,9 +772,11 @@ def build_payload(runs: list[dict[str, Any]], baseline: str, title: str) -> dict
 def render_html(payload: dict[str, Any]) -> str:
     template = TEMPLATE.read_text(encoding="utf-8")
     data = json.dumps(payload, separators=(",", ":"), allow_nan=False, default=str)
+    # Parsed from a string: in an object literal a "__proto__" key would set the prototype.
+    # json.dumps leaves only ASCII, so the string holds no line break such as U+2028.
     # "<" only occurs inside strings. Escaping all of them keeps "</script>" and "<!--<script>" out of the page.
-    data = data.replace("<", "\\u003c")
-    values = {"__REPORT_TITLE__": _escape(payload["title"]), "/*__REPORT_DATA__*/null": data}
+    literal = json.dumps(data).replace("<", "\\u003c")
+    values = {"__REPORT_TITLE__": _escape(payload["title"]), "/*__REPORT_DATA__*/null": f"JSON.parse({literal})"}
     # One pass, so that a placeholder inside a value is not replaced in turn.
     return re.sub("|".join(map(re.escape, values)), lambda match: values[match.group()], template)
 
@@ -866,6 +894,20 @@ def write_output(path: Path, text: str) -> None:
         handle.write(text)
 
 
+def printable(message: str) -> str:
+    """A message for stderr that names from the input files cannot break out of.
+
+    Control characters could add lines or send terminal codes. In a GitHub log, a line that starts
+    with "::" (also when it is indented) and the older "##[" can be workflow commands.
+    """
+    message = re.sub(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", "?", message).replace("##[", "# #[")
+    return re.sub(r"^(\s*)::", r"\1: :", message)
+
+
+def warn(message: str) -> None:
+    print(printable(message), file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -883,7 +925,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    runs = [load_run(path) for path in args.inputs]
+    try:
+        runs = [load_run(path) for path in args.inputs]
+    except SystemExit as exc:  # the message can quote a name from an input file
+        exc.code = printable(str(exc))
+        raise  # not a new exception: the old one would keep the CSV file open
     payload = build_payload(runs, args.baseline, args.title)
 
     write_output(args.output, render_html(payload))
@@ -900,28 +946,25 @@ def main() -> int:
     problems = failed_checks or invalid_runs or empty_runs or divergent_runs or gap_runs
     for run in invalid_runs:
         cells = ", ".join(run["invalid_cells"])
-        print(
-            f"INVALID: {run['name']}: {run['invalid_rows']} repetition(s) failed validation: {cells}", file=sys.stderr
-        )
+        warn(f"INVALID: {run['name']}: {run['invalid_rows']} repetition(s) failed validation: {cells}")
     for run in divergent_runs:
-        print(f"COUNTER CHECK MISMATCH: between processes of {run['name']}", file=sys.stderr)
+        warn(f"COUNTER CHECK MISMATCH: between processes of {run['name']}")
         for example in run["counter_divergence"][:MAX_EXAMPLES]:
-            print(f"  {example}", file=sys.stderr)
+            warn(f"  {example}")
     for run in gap_runs:
-        print(f"INCOMPLETE: {run['name']}: its processes did not measure the same cells", file=sys.stderr)
+        warn(f"INCOMPLETE: {run['name']}: its processes did not measure the same cells")
         for example in run["process_gaps"][:MAX_EXAMPLES]:
-            print(f"  {example}", file=sys.stderr)
+            warn(f"  {example}")
     for run in empty_runs:
-        print(f"EMPTY: {run['name']}: no measured repetitions", file=sys.stderr)
+        warn(f"EMPTY: {run['name']}: no measured repetitions")
     for check in failed_checks:
         a, b = (payload["runs"][check[side]]["name"] for side in ("a", "b"))
-        print(
+        warn(
             f"COUNTER CHECK {check['status']}: {a} vs {b}: {check['mismatches']} of {check['compared']} "
-            "compared repetitions differ",
-            file=sys.stderr,
+            "compared repetitions differ"
         )
         for detail in check_details(check):
-            print(f"  {detail}", file=sys.stderr)
+            warn(f"  {detail}")
     if problems and args.fail_on_mismatch:
         return 3
     return 0
