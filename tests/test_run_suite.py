@@ -386,6 +386,12 @@ class MainTests(unittest.TestCase):
         self.assertEqual((info["cxx_compiler"]["executable"], info["cxx_compiler"]["id"]), ("clang++", "clang"))
         self.assertEqual(info["cxx_compiler"]["version"], "21.1.8")
 
+    def test_run_info_records_whether_the_build_was_skipped(self) -> None:
+        self.assertIs(self.run_main()["skip_build"], True)
+        self.tools = {"cmake": "pass"}
+        self.assertEqual(self.main("--label", "x", "--force", defaults=("--skip-tests", "--pin", "none")), 0)
+        self.assertIs(self.read_info()["skip_build"], False)
+
     def test_run_info_records_no_compiler_directory(self) -> None:
         for cc, cxx in (
             ("/fake/home/alice/bin/mycc", "/fake/home/alice/bin/my++"),

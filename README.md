@@ -129,7 +129,8 @@ overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
   inputs, so only the times differ between them
 - `run_info.json`: CPU, OS/kernel, WSL flag, C and C++ compilers (banner and target), CMake
   configuration, power plan/governor, git commit and dirty flag, command line,
-  pinned CPU and priority
+  pinned CPU and priority. It also says if `--skip-build` was used: the program may then
+  come from another commit, and the report warns about it
 - `run.log`, and `report.html` when `--report` is given
 
 The default label is the OS, the compiler and the start time. With `--label NAME` the
