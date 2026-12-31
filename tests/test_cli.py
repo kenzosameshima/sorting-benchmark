@@ -4,6 +4,7 @@ import csv
 import errno
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -63,6 +64,36 @@ class BenchmarkCliTest(unittest.TestCase):
         # Above the limit of quick (5000), below that of robust (10000).
         self.run_benchmark(*args, "--repetitions", "1", "--sizes", "5001")
         self.assertEqual({row["status"] for row in self.read_csv("summary.csv")}, {"OK"})
+
+    def test_summary_agrees_with_the_runs(self):
+        self.run_benchmark(
+            "--sizes", "10,100,1000", "--dataset", "all", "--repetitions", "4", "--skip-quadratic-after", "100"
+        )
+
+        runs = {}
+        for row in self.read_csv("results.csv"):
+            runs.setdefault((row["algorithm"], row["size"], row["dataset_type"]), []).append(row)
+        summary = self.read_csv("summary.csv")
+        self.assertEqual([(row["algorithm"], row["size"], row["dataset_type"]) for row in summary], list(runs))
+
+        for row, group in zip(summary, runs.values()):
+            if group[0]["status"] == "SKIPPED":
+                self.assertEqual((row["repetitions"], row["status"], row["time_mean"]), ("0", "SKIPPED", "NA"))
+                continue
+            self.assertEqual((row["repetitions"], row["status"]), ("4", "OK"))
+            times = [float(run["time"]) for run in group]
+            for column, expected in (
+                ("time_mean", statistics.fmean(times)),
+                ("time_median", statistics.median(times)),
+                ("time_stddev", statistics.pstdev(times)),
+                ("time_min", min(times)),
+                ("time_max", max(times)),
+            ):
+                # Both files round to twelve decimals.
+                self.assertAlmostEqual(float(row[column]), expected, delta=2e-12, msg=(column, row))
+            for counter in ("comparisons", "swaps", "movements"):
+                total = sum(int(run[counter]) for run in group)
+                self.assertEqual(int(row[f"average_{counter}"]), total // len(group), (counter, row))
 
     def test_results_mark_library_baselines(self):
         self.run_benchmark("--sizes", "10")

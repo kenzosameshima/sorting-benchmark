@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+
 #include "csv_writer.h"
 #include "generator.h"
 #include "sort_algorithm.h"
@@ -338,6 +342,45 @@ static int test_uncounted_build(void) {
   return ok;
 }
 
+/* On small inputs std::sort is an insertion sort, which is stable too: only a large input with many
+ * equal keys tells them apart. */
+static int test_stability_on_repeated_keys(void) {
+  enum { COUNT_IMAGES = 500 };
+  size_t count = 0U;
+  const SortAlgorithm *builds[] = {get_sort_algorithms(&count), get_uncounted_sort_algorithms(NULL)};
+  Image original[COUNT_IMAGES];
+  Image images[COUNT_IMAGES];
+  Image temp[COUNT_IMAGES];
+  Rng rng;
+  int ok = 1;
+
+  rng_seed(&rng, 7U);
+  generate_images(original, COUNT_IMAGES, &rng, DATASET_FEW_UNIQUE);
+  /* The generator shuffles the ids; is_stable_for_equal_sizes needs them in input order. */
+  for (int i = 0; i < COUNT_IMAGES; i++) {
+    original[i].id = i;
+  }
+
+  for (size_t b = 0; b < sizeof(builds) / sizeof(builds[0]); b++) {
+    for (size_t a = 0; a < count; a++) {
+      Metrics metrics;
+
+      if (!builds[b][a].is_stable) {
+        continue;
+      }
+      memcpy(images, original, sizeof(original));
+      builds[b][a].sort(images, COUNT_IMAGES, temp, &metrics);
+      if (!is_stable_for_equal_sizes(images, COUNT_IMAGES)) {
+        fprintf(stderr, "%s build of %s is not stable.\n", b == 0U ? "Counted" : "Uncounted",
+                builds[b][a].name);
+        ok = 0;
+      }
+    }
+  }
+
+  return ok;
+}
+
 static int test_csv_writer_module(void) {
   ResultFiles files;
 
@@ -372,6 +415,24 @@ static int test_summary_reports_invalid_sort(void) {
   fclose(file);
 
   return strstr(line, ",0,\"INVALID\",NA,") != NULL;
+}
+
+static int test_csv_fields_double_quotes(void) {
+  char line[512] = "";
+  FILE *file = tmpfile();
+
+  if (!file) {
+    return 0;
+  }
+
+  write_skipped_run_row(file, find_sort_algorithm("quick"), 10, 1, 42U, "a \"b\", c", "now", "SKIPPED");
+  rewind(file);
+  if (!fgets(line, sizeof(line), file)) {
+    line[0] = '\0';
+  }
+  fclose(file);
+
+  return strstr(line, ",42,\"a \"\"b\"\", c\",\"now\",") != NULL;
 }
 
 /*
@@ -695,6 +756,30 @@ static int test_movements_match_definition(void) {
   return failures == 0;
 }
 
+#ifndef _WIN32
+/* Sorted input is quick_naive's worst case: recursing into the larger side would take one frame
+ * per element, far more than this stack holds. */
+static int test_quick_naive_stack(void) {
+  struct rlimit previous;
+  struct rlimit small;
+  Metrics metrics;
+  int ok;
+
+  if (getrlimit(RLIMIT_STACK, &previous) != 0) {
+    return 0;
+  }
+  small = previous;
+  small.rlim_cur = 256U * 1024U;
+  if (setrlimit(RLIMIT_STACK, &small) != 0) {
+    return 0;
+  }
+
+  ok = measure_counters("quick_naive", DATASET_SORTED, 20000, &metrics);
+
+  return setrlimit(RLIMIT_STACK, &previous) == 0 && ok;
+}
+#endif
+
 static const int golden_sizes[] = {100, 1000};
 
 static int has_golden_entry(const char *algorithm, DatasetType dataset, int size) {
@@ -854,6 +939,11 @@ int main(int argc, char *argv[]) {
     failures++;
   }
 
+  if (!test_stability_on_repeated_keys()) {
+    fprintf(stderr, "Failure: stability on repeated keys.\n");
+    failures++;
+  }
+
   if (!test_csv_writer_module()) {
     fprintf(stderr, "Failure: csv_writer module.\n");
     failures++;
@@ -861,6 +951,11 @@ int main(int argc, char *argv[]) {
 
   if (!test_summary_reports_invalid_sort()) {
     fprintf(stderr, "Failure: summary status for an invalid sort.\n");
+    failures++;
+  }
+
+  if (!test_csv_fields_double_quotes()) {
+    fprintf(stderr, "Failure: quotes in a CSV field are not doubled.\n");
     failures++;
   }
 
@@ -883,6 +978,13 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "Failure: movements do not match their definition.\n");
     failures++;
   }
+
+#ifndef _WIN32
+  if (!test_quick_naive_stack()) {
+    fprintf(stderr, "Failure: quick_naive on a small stack.\n");
+    failures++;
+  }
+#endif
 
   if (failures != 0) {
     fprintf(stderr, "%d test(s) failed.\n", failures);
