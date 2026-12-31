@@ -21,7 +21,8 @@ typedef struct {
   int invalid;
 } AlgorithmResult;
 
-TimeStats calculate_time_stats(const double times[], int count);
+/* Leaves times sorted: it allocates nothing, so it cannot fail. */
+TimeStats calculate_time_stats(double times[], int count);
 int initialize_algorithm_results(AlgorithmResult results[],
                                  int algorithm_count,
                                  int repetitions);
