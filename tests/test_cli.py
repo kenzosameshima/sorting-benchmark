@@ -1,6 +1,7 @@
 """End-to-end tests of the benchmark command line (binary path in SB_BENCHMARK)."""
 
 import csv
+import errno
 import os
 import shutil
 import subprocess
@@ -121,6 +122,8 @@ class BenchmarkCliTest(unittest.TestCase):
 
     def test_result_file_that_cannot_be_opened_keeps_the_other_one(self):
         results = self.tmp / "results"
+        # Opening a directory fails for another reason on Windows.
+        cause = os.strerror(errno.EACCES if os.name == "nt" else errno.EISDIR)
 
         for blocked, other in (("summary.csv", "results.csv"), ("results.csv", "summary.csv")):
             for previous in ("previous results", None):
@@ -133,7 +136,7 @@ class BenchmarkCliTest(unittest.TestCase):
                     result = self.run_benchmark("--sizes", "10")
 
                     self.assertEqual(result.returncode, 1)
-                    self.assertIn(f"results/{blocked}", result.stderr)
+                    self.assertIn(f"results/{blocked}: {cause}", result.stderr)
                     if previous:
                         self.assertEqual((results / other).read_text(), previous)
                     else:
@@ -160,12 +163,60 @@ class BenchmarkCliTest(unittest.TestCase):
                 self.assertIn("Failed to allocate", result.stderr)
                 self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
 
-    def test_unwritable_dataset_dump_exits_nonzero(self):
+    def test_dataset_dump_holds_the_first_repetition(self):
+        for directory, repetitions in (("one", "1"), ("two", "2")):
+            self.run_benchmark("--sizes", "100", "--repetitions", repetitions, "--dump-dataset", directory)
+
+        self.assertEqual(
+            (self.tmp / "one" / "random_100.csv").read_text(),
+            (self.tmp / "two" / "random_100.csv").read_text(),
+        )
+
+    def test_dataset_directory_that_cannot_be_created_keeps_previous_results(self):
         (self.tmp / "not_a_dir").write_text("")
+        self.run_benchmark("--sizes", "10")
+        before = (self.tmp / "results" / "results.csv").read_text()
 
-        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "not_a_dir")
+        for directory, cause in (("not_a_dir", errno.ENOTDIR), ("missing/dump", errno.ENOENT)):
+            with self.subTest(directory=directory):
+                result = self.run_benchmark("--sizes", "10,20", "--dataset", "all", "--dump-dataset", directory)
 
-        self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.returncode, 1)
+                # Once, not for every dataset and size.
+                message = f"Failed to create output directory: {directory}: {os.strerror(cause)}\n"
+                self.assertEqual(result.stderr, message)
+                self.assertNotIn("Running", result.stdout)
+                self.assertEqual((self.tmp / "results" / "results.csv").read_text(), before)
+
+    def test_dataset_directory_may_exist_or_be_inside_the_results_directory(self):
+        (self.tmp / "dumps").mkdir()
+
+        for directory in ("dumps/", "results/dumps"):
+            with self.subTest(directory=directory):
+                result = self.run_benchmark("--sizes", "10", "--dump-dataset", directory)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((self.tmp / directory / "random_10.csv").is_file())
+
+    def test_dataset_file_that_cannot_be_opened_names_the_cause(self):
+        (self.tmp / "dump" / "random_10.csv").mkdir(parents=True)
+
+        result = self.run_benchmark("--sizes", "10", "--dump-dataset", "dump")
+
+        self.assertEqual(result.returncode, 1)
+        cause = os.strerror(errno.EACCES if os.name == "nt" else errno.EISDIR)
+        self.assertIn(f"dump/random_10.csv: {cause}", result.stderr)
+
+    @unittest.skipUnless(os.path.exists("/dev/full"), "/dev/full is not available")
+    def test_result_write_error_exits_nonzero_and_stops(self):
+        (self.tmp / "results").mkdir()
+        (self.tmp / "results" / "results.csv").symlink_to("/dev/full")
+
+        result = self.run_benchmark("--sizes", "10,20", "--dataset", "all")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Failed to write results (n=10)", result.stderr)
+        self.assertEqual(result.stdout.count("Running"), 1, result.stdout)
 
     def test_no_runnable_size_fails_and_keeps_previous_results(self):
         self.run_benchmark("--sizes", "10")
@@ -291,6 +342,7 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"too long: {self.LONG_DUMP_DIRECTORY}", result.stderr)
         self.assertFalse((self.tmp / "dumps").exists())
+        self.assertFalse((self.tmp / "results" / "results.csv").exists())
 
     @unittest.skipIf(os.name == "nt", "Windows applies MAX_PATH before it collapses './'")
     def test_longest_dataset_dump_path_is_written(self):
