@@ -870,6 +870,7 @@ def run_suite(args: argparse.Namespace) -> int:
             "python": platform.python_version(),
         },
         "git": git_info(),
+        "skip_build": args.skip_build,  # if true, the program may be older than the commit in "git"
         "pinning": {"mode": args.pin, "cpu": pin_cpu, "reason": pin_reason},
     }
 

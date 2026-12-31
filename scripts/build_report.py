@@ -100,7 +100,7 @@ INFO_FIELDS: dict[str, tuple[Any, tuple[str, ...]]] = {
         (int, float),
         ("duration_seconds", "exit_code", "system.logical_cpus", "system.memory_bytes", "pinning.cpu", "processes"),
     ),
-    "true or false": (bool, ("system.is_wsl", "git.dirty")),
+    "true or false": (bool, ("system.is_wsl", "git.dirty", "skip_build")),
 }
 BOOTSTRAP_ROUNDS = 1000
 CV_WARN = 0.10  # coefficient of variation above which a cell is flagged noisy
@@ -589,7 +589,9 @@ def run_warnings(run: dict[str, Any], cells: dict[str, dict[str, Any]]) -> list[
     info, notes = run["info"], []
     if not info:
         notes.append("No run_info.json: environment metadata unavailable (CPU, OS, compiler, pinning).")
-    if info.get("git", {}).get("dirty"):
+    if info.get("skip_build"):
+        notes.append("Run with --skip-build: the program may be built from other code than the recorded commit.")
+    elif info.get("git", {}).get("dirty"):
         notes.append("Built from a working tree with uncommitted changes.")
     if info and info.get("pinning", {}).get("cpu") is None:
         notes.append("Process was not pinned to a CPU: scheduler migrations add noise.")
@@ -818,9 +820,11 @@ def render_markdown(payload: dict[str, Any]) -> str:
     for run in payload["runs"]:
         info = run["info"]
         system, compiler = info.get("system", {}), info.get("compiler", {})
-        commit = (info.get("git", {}).get("commit") or "")[:8] + (
-            " (dirty)" if info.get("git", {}).get("dirty") else ""
-        )
+        git = info.get("git", {})
+        commit = (git.get("commit") or "")[:8]
+        doubts = ["dirty"] * bool(git.get("dirty")) + ["build skipped"] * bool(info.get("skip_build"))
+        if commit and doubts:
+            commit += f" ({', '.join(doubts)})"
         fields = (
             run["name"],
             system.get("cpu_model", "?"),

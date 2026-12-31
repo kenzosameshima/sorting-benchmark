@@ -708,6 +708,7 @@ class ReportTests(unittest.TestCase):
             '{"pinning": {"cpu": "1"}}',
             '{"duration_seconds": "1"}',
             '{"exit_code": {}}',
+            '{"skip_build": "yes"}',
             '{"benchmark_args": 5}',
             '{"benchmark_args": "--seed 42"}',
             '{"benchmark_args": ["--seed", 42]}',
@@ -768,6 +769,7 @@ class ReportTests(unittest.TestCase):
             ("different CPUs", {}, {"system": {"cpu_model": "cpu B"}}),
             ("uncommitted changes", {}, {"git": {"dirty": True}}),
             ("exited with code 3", {}, {"exit_code": 3}),
+            ("built from other code than the recorded commit", {}, {"skip_build": True}),
         ):
             with self.subTest(expected=expected, columns=columns, info=info):
                 self.assertNotIn(expected, equal)
@@ -784,6 +786,17 @@ class ReportTests(unittest.TestCase):
         self.assertIn("### Median time ratio: b / a", markdown)
         table = [line for line in markdown.splitlines() if line.startswith(("| bubble |", "| quick |"))]
         self.assertEqual(table, ["| bubble | 2.00 | 1 | 0 |", "| quick | 2.00 | 1 | 0 |"])
+
+    def test_skipped_build_does_not_claim_the_recorded_commit(self) -> None:
+        info = {"git": {"commit": "0123456789", "dirty": True}}
+        built = write_run(self.tmp / "a", make_rows(), "a", {**info, "skip_build": False})
+        skipped = write_run(self.tmp / "b", make_rows(), "b", {**info, "skip_build": True})
+        payload = self.payload(built, skipped)
+        claims = [any("Built from a working tree" in note for note in run["warnings"]) for run in payload["runs"]]
+        self.assertEqual(claims, [True, False])
+        rows = br.render_markdown(payload).splitlines()[4:6]
+        self.assertTrue(rows[0].endswith("| 01234567 (dirty) |"), rows[0])
+        self.assertTrue(rows[1].endswith("| 01234567 (dirty, build skipped) |"), rows[1])
 
     def test_markdown_escapes_untrusted_text(self) -> None:
         info = {
