@@ -9,6 +9,7 @@
 #include "benchmark.h"
 
 #define MAX_CUSTOM_SIZES 32
+#define DEFAULT_SKIP_QUADRATIC_AFTER 10000
 
 /*
  * Only plain decimal digits are accepted: strtoull alone would skip leading
@@ -132,7 +133,7 @@ int main(int argc, char *argv[]) {
     (uint32_t)time(NULL),
     0,
     0,
-    10000,
+    DEFAULT_SKIP_QUADRATIC_AFTER,
     DATASET_RANDOM,
     NULL,
     0,
@@ -162,6 +163,8 @@ int main(int argc, char *argv[]) {
         config.dataset_type = DATASET_ALL;
         config.sizes = robust_sizes;
         config.size_count = (int)(sizeof(robust_sizes) / sizeof(robust_sizes[0]));
+        config.repetitions = 0; /* by size */
+        config.skip_quadratic_after = DEFAULT_SKIP_QUADRATIC_AFTER;
       } else {
         return reject_value(argv[0], argv[i], value);
       }
