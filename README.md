@@ -65,10 +65,12 @@ the same run in the report that `run_suite.py --report` generates:
 - tests/test_sorting.c: sorting, validation and golden-counter tests (C)
 - tests/test_report.py: tests for the report tooling (Python)
 - tests/test_run_suite.py: tests for `run_suite.py` (Python)
+- tests/test_cli.py: end-to-end tests of the `benchmark` command line (Python)
 - scripts/run_suite.py: build + test + benchmark + environment capture
 - scripts/build_report.py, scripts/report_template.html: interactive HTML report
 - CMakeLists.txt, CMakePresets.json: build system
 - .github/workflows/ci.yml: CI on Ubuntu, Windows and macOS
+- .github/requirements/: pinned versions and hashes of the CI's clang-format and ruff
 - results/: generated CSV output of a direct `./benchmark` run
 - docs/: images used in this README
 - runs/: one directory per `run_suite.py` run (CSV, `run_info.json`, log; git-ignored)
@@ -80,6 +82,33 @@ the same run in the report that `run_suite.py --report` generates:
 - Python 3.8+ for `scripts/run_suite.py` and `scripts/build_report.py` (standard library only)
 - clang-format for the `format` target, cppcheck for the `lint` target, ruff for the
   Python scripts (optional)
+
+## Installation
+
+Ubuntu and WSL (CMake 3.21+ needs Ubuntu 22.04 or later):
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake ninja-build python3
+```
+
+macOS, with the Xcode command line tools (Apple clang) and [Homebrew](https://brew.sh):
+
+```bash
+xcode-select --install
+brew install cmake ninja python
+```
+
+Windows, with [MSYS2](https://www.msys2.org). Run this, and every later command, in the
+**MSYS2 UCRT64** shell:
+
+```bash
+pacman -S mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \
+  mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-python
+```
+
+The examples below call `python`. On Linux and macOS, use `python3` where `python` does
+not exist.
 
 ## Recommended Workflow (CMake + run_suite)
 
@@ -106,7 +135,8 @@ overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
 The default label is the OS, the compiler and the start time. With `--label NAME` the
 script refuses to write into a directory that already holds results or other files, unless
 `--force` is given. What a run that failed before measuring left behind can be reused.
-A forced run replaces the earlier one only once it has results of its own.
+A forced run replaces the earlier one only once it has results of its own; if it is stopped
+with Ctrl+C, the earlier one is kept.
 
 `--cc` picks the C compiler (default: `$CC`, then gcc, then clang). The C++ compiler is
 `--cxx`, then `$CXX`, then the one that matches the C compiler: `gcc-14` gives `g++-14`,
@@ -118,7 +148,8 @@ rejected: set `CMAKE_C_COMPILER_LAUNCHER=ccache` and `CMAKE_CXX_COMPILER_LAUNCHE
 in the environment instead.
 
 The script refuses to benchmark a build whose tests fail. It pins the benchmark to
-one CPU and raises its priority (`--pin none` / `--no-priority` disable this). macOS
+one CPU and raises its priority (`--pin none` / `--no-priority` disable this). On Linux
+and macOS that is `nice -5`, silently ignored without permission. macOS
 cannot pin a process, so `--pin N` is an error there. On a hybrid Intel CPU it prefers a
 performance core (Windows and native Linux); WSL2 does not expose the topology, so pass
 `--pin N` explicitly there.
@@ -128,6 +159,9 @@ Direct CMake usage (presets `release`, `debug`, `strict`, `sanitize`):
 ```bash
 cmake --preset release && cmake --build --preset release && ctest --preset release
 ```
+
+Test presets exist only for `release` and `sanitize`. For the other two, run for example
+`ctest --test-dir build/cmake-debug --output-on-failure`.
 
 The presets use Ninja. Without Ninja on Windows, pass a generator explicitly, for
 example `cmake -S . -B build/mingw -G "MinGW Makefiles"` (this generator requires
@@ -189,7 +223,8 @@ Known limitations of the time measurements (also stated in the report):
 
 ## Continuous Integration
 
-`.github/workflows/ci.yml` runs on every push and pull request:
+`.github/workflows/ci.yml` runs on pushes to `main`, on pull requests and on manual
+runs:
 
 - `format`: fails if any C/C++ source differs from `.clang-format` (clang-format 19.1.5)
 - `lint`: fails on any cppcheck finding (cppcheck 2.13 from Ubuntu 24.04)
@@ -229,6 +264,22 @@ executable is `build\cmake-release\benchmark.exe`. Useful runs:
   `benchmark --seed 42 --repetitions 10 --skip-quadratic-after 10000`.
   `python scripts/run_suite.py --profile academic` runs five and records the environment
 
+Defaults of `benchmark` when run directly:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--seed N` | current time | seed of the input data |
+| `--dataset TYPE` | `random` | dataset pattern, or `all` |
+| `--sizes A,B,C` | 100,1000,10000,100000 | input sizes, at most 32 |
+| `--repetitions N` | 30, 10 or 3 | by size: up to 1,000, up to 10,000, above |
+| `--skip-quadratic-after N` | 10000 | largest size for the quadratic algorithms |
+| `--max-size N` | no limit | leave out sizes above N |
+| `--mode quick\|robust` | none | preset, see below |
+| `--dump-dataset DIR` | off | export the datasets (see Dataset Generation) |
+
+`--mode quick` sets `random`, sizes 100,1000,5000, 5 repetitions and a quadratic limit of
+5000. `--mode robust` sets `all` and the default sizes, repetitions and quadratic limit.
+
 Other presets: `debug` (`-O0 -g`), `strict` (extra warnings) and `sanitize`
 (ASan + UBSan; `ctest --preset sanitize` sets `ASAN_OPTIONS=detect_leaks=0`).
 Delete `build/` to start from scratch.
@@ -244,7 +295,9 @@ intentional, run `test_sorting --print-golden`, paste its output over the
 dataset has no entries, so a new one needs the same step. `tests/test_report.py`
 covers the report statistics and the
 counter cross-check, and `tests/test_run_suite.py` covers `run_suite.py`
-(`python -m unittest discover -s tests -p "test_*.py"`).
+(`python -m unittest discover -s tests -p "test_*.py"`). `tests/test_cli.py` tests the
+built `benchmark` program: `ctest` runs it, and the command above skips it unless
+`SB_BENCHMARK` holds the path of the executable.
 
 Formatting and static analysis (need `clang-format` and `cppcheck` on `PATH`):
 
@@ -281,6 +334,9 @@ Every build uses strict flags, including:
 - -Wformat=2 -Wcast-align -Wmissing-declarations
 - -Wstrict-overflow=5 -Wundef
 - -Werror
+
+`-Werror` is on by default. If a newer compiler adds a warning that stops the build,
+configure with `-DSB_WERROR=OFF`, for example `cmake --preset release -DSB_WERROR=OFF`.
 
 Each preset builds in its own directory: build/cmake-release, build/cmake-debug,
 build/cmake-strict and build/cmake-sanitize.
@@ -325,11 +381,11 @@ Notes:
 | Metric | Meaning |
 | --- | --- |
 | comparisons | Logical comparisons between elements |
-| swaps | Complete swaps between two `Image` elements |
+| swaps | Complete swaps between two `Image` elements (each also adds 3 to movements) |
 | movements | Assignments/copies of complete `Image` elements |
 | time_mean | Mean elapsed time across repetitions |
 | time_median | Median elapsed time across repetitions |
-| time_stddev | Standard deviation of elapsed time |
+| time_stddev | Population standard deviation of elapsed time |
 
 `merge_sort` and `radix_sort` count both copies to the auxiliary buffer and writes
 back to the original array. Both quicksorts count the pivot copy made by each

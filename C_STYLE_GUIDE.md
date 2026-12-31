@@ -89,6 +89,9 @@ reset_metrics(metrics);
 Count swaps through `swap_images_counted()` (one swap, three movements) so every
 algorithm counts the same way.
 
+Update counters only with `COUNT()` (`include/metrics.h`). The uncounted build, which
+is the one timed, turns it off.
+
 Avoid unnecessary macros; prefer `const` variables or `enum` where possible.
 
 ## 7. Functions
@@ -102,7 +105,8 @@ Keep functions short and focused:
 
 Sort functions do not allocate. Algorithms that need scratch space (merge, radix)
 use the `temp` buffer the runner passes in, and set `needs_temp_buffer` in the
-registry.
+registry. The exception is the `std_stable_sort` baseline: `std::stable_sort` may
+allocate inside the library.
 
 Avoid deep recursion unless necessary (Quick Sort, Merge Sort).
 
@@ -119,7 +123,8 @@ Avoid deep recursion unless necessary (Quick Sort, Merge Sort).
 - C17, plus C++17 for the `std::sort` baselines; GCC or Clang.
 - The warning flags are defined once, in `CMakeLists.txt` (`SB_WARNINGS`), and
   listed under "Compilation Policy" in the README. Every build treats warnings as
-  errors, and code must also build with `-DSB_STRICT=ON`.
+  errors unless configured with `-DSB_WERROR=OFF`, and code must also build with
+  `-DSB_STRICT=ON`.
 
 ## Objective
 
