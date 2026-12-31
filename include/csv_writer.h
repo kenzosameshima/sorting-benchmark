@@ -14,8 +14,14 @@ typedef struct {
 
 /* Succeeds if the directory exists afterwards; if not, reports why. */
 int ensure_output_directory(const char *path);
+/*
+ * The rows go to .part files next to the previous results, which stay as they
+ * are until publish_result_files closes and renames them. A run that stops
+ * early costs nothing but itself.
+ */
 int open_result_files(ResultFiles *files, const char *directory);
-void close_result_files(ResultFiles *files);
+int publish_result_files(ResultFiles *files, const char *directory);
+int close_result_files(ResultFiles *files);
 /* Checks the path of a dataset file and creates its directory, but writes no file. */
 int prepare_dataset_file(const char *directory, const char *dataset, int n);
 int write_dataset_csv(const char *directory, const char *dataset, int n, const Image images[]);

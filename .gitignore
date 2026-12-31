@@ -28,6 +28,7 @@ Thumbs.db
 
 # Project-specific generated outputs
 results/*.csv
+results/*.csv.part
 /runs/
 /report/
 /report.html

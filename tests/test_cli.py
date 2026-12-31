@@ -8,6 +8,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -238,16 +239,59 @@ class BenchmarkCliTest(unittest.TestCase):
         cause = os.strerror(errno.EACCES if os.name == "nt" else errno.EISDIR)
         self.assertIn(f"dump/random_10.csv: {cause}", result.stderr)
 
+    def result_files(self):
+        return {path.name: path.read_text() for path in (self.tmp / "results").iterdir()}
+
     @unittest.skipUnless(os.path.exists("/dev/full"), "/dev/full is not available")
-    def test_result_write_error_exits_nonzero_and_stops(self):
-        (self.tmp / "results").mkdir()
-        (self.tmp / "results" / "results.csv").symlink_to("/dev/full")
+    def test_result_write_error_exits_nonzero_stops_and_keeps_previous_results(self):
+        self.run_benchmark("--sizes", "10")
+        before = self.result_files()
 
-        result = self.run_benchmark("--sizes", "10,20", "--dataset", "all")
+        for name in ("results.csv.part", "summary.csv.part"):
+            with self.subTest(name=name):
+                part = self.tmp / "results" / name
+                part.unlink(missing_ok=True)  # left by the run before
+                part.symlink_to("/dev/full")
 
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("Failed to write results (n=10)", result.stderr)
-        self.assertEqual(result.stdout.count("Running"), 1, result.stdout)
+                result = self.run_benchmark("--sizes", "10,20", "--dataset", "all")
+
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("Failed to write results (n=10)", result.stderr)
+                self.assertIn("previous results", result.stderr)
+                self.assertEqual(result.stdout.count("Running"), 1, result.stdout)
+                part.unlink()
+                files = self.result_files()
+                self.assertEqual({name: files.get(name) for name in before}, before)
+
+    def test_run_that_is_stopped_keeps_previous_results(self):
+        self.run_benchmark("--sizes", "10")
+        before = self.result_files()
+
+        process = subprocess.Popen(
+            [BENCHMARK, "--dataset", "all", "--sizes", "10,10000", "--repetitions", "1000"],
+            cwd=self.tmp,
+            stdout=subprocess.DEVNULL,
+        )
+        try:
+            # Until it has written the rows of the first size.
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                files = self.result_files()
+                if any(text.count("\n") > 1 for name, text in files.items() if before.get(name) != text):
+                    break
+                time.sleep(0.01)
+            self.assertIsNone(process.poll(), "the run ended before it could be stopped")
+        finally:
+            process.kill()
+            process.wait()
+
+        files = self.result_files()
+        self.assertEqual({name: files.get(name) for name in before}, before)
+
+        # What it left behind does not get into the next run.
+        self.assertEqual(self.run_benchmark("--sizes", "20").returncode, 0)
+        self.assertEqual({row["size"] for row in self.read_csv("results.csv")}, {"20"})
+        self.assertEqual(sorted(self.result_files()), ["results.csv", "summary.csv"])
 
     def test_no_runnable_size_fails_and_keeps_previous_results(self):
         self.run_benchmark("--sizes", "10")

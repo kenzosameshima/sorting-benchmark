@@ -19,6 +19,11 @@
 #define COMPILATION_FLAGS "unknown"
 #endif
 
+#define RUNS_FILE "results.csv"
+#define SUMMARY_FILE "summary.csv"
+/* Added to the names above until the run ends. */
+#define PART_SUFFIX ".part"
+
 static int is_directory(const char *path) {
 #ifdef _WIN32
   /* Unlike _stat, this also takes a path that ends in a separator. */
@@ -93,29 +98,29 @@ static FILE *open_result_file(const char *path, const char *mode) {
   return file;
 }
 
-/*
- * Append mode needs the same permissions as "w" but does not erase the file, so
- * a failure here leaves the previous results of both files as they were.
- */
-static int can_write_result_files(const char *runs_path, const char *summary_path) {
-  int runs_existed = file_exists(runs_path);
-  FILE *runs = open_result_file(runs_path, "a");
-  FILE *summary;
+static int result_path(char path[], size_t size, const char *directory, const char *name) {
+  return path_fits(snprintf(path, size, "%s/%s", directory, name), size, directory);
+}
 
-  if (!runs) {
-    return 0;
-  }
-  fclose(runs);
+/* Append mode needs the same permissions as "w" but does not erase the file. */
+static int can_write_result_file(const char *directory, const char *name) {
+  char path[256];
+  int existed;
+  FILE *file;
 
-  summary = open_result_file(summary_path, "a");
-  if (!summary) {
-    if (!runs_existed) {
-      remove(runs_path);
-    }
+  if (!result_path(path, sizeof(path), directory, name)) {
     return 0;
   }
 
-  fclose(summary);
+  existed = file_exists(path);
+  file = open_result_file(path, "a");
+  if (!file) {
+    return 0;
+  }
+  fclose(file);
+  if (!existed) {
+    remove(path);
+  }
   return 1;
 }
 
@@ -126,16 +131,10 @@ int open_result_files(ResultFiles *files, const char *directory) {
   files->runs = NULL;
   files->summary = NULL;
 
-  if (!path_fits(snprintf(runs_path, sizeof(runs_path), "%s/results.csv", directory),
-                 sizeof(runs_path),
-                 directory) ||
-      !path_fits(snprintf(summary_path, sizeof(summary_path), "%s/summary.csv", directory),
-                 sizeof(summary_path),
-                 directory)) {
-    return 0;
-  }
-
-  if (!ensure_output_directory(directory) || !can_write_result_files(runs_path, summary_path)) {
+  if (!result_path(runs_path, sizeof(runs_path), directory, RUNS_FILE PART_SUFFIX) ||
+      !result_path(summary_path, sizeof(summary_path), directory, SUMMARY_FILE PART_SUFFIX) ||
+      !ensure_output_directory(directory) || !can_write_result_file(directory, RUNS_FILE) ||
+      !can_write_result_file(directory, SUMMARY_FILE)) {
     return 0;
   }
 
@@ -146,12 +145,51 @@ int open_result_files(ResultFiles *files, const char *directory) {
 
   files->summary = open_result_file(summary_path, "w");
   if (!files->summary) {
-    fclose(files->runs);
-    files->runs = NULL;
+    close_result_files(files);
+    remove(runs_path);
     return 0;
   }
 
   return 1;
+}
+
+/* Puts a finished file in the place of the previous one. */
+static int publish_result_file(const char *directory, const char *name) {
+  char path[256];
+  char part_path[256];
+
+  if (!result_path(path, sizeof(path), directory, name) ||
+      snprintf(part_path, sizeof(part_path), "%s" PART_SUFFIX, path) >= (int)sizeof(part_path)) {
+    return 0;
+  }
+
+#ifdef _WIN32
+  /* rename does not replace a file on Windows. */
+  if (MoveFileExA(part_path, path, MOVEFILE_REPLACE_EXISTING)) {
+    return 1;
+  }
+  fprintf(stderr, "Failed to replace %s (Windows error %lu; is it open in another program?).", path, GetLastError());
+#else
+  if (rename(part_path, path) == 0) {
+    return 1;
+  }
+  fprintf(stderr, "Failed to replace %s: %s.", path, strerror(errno));
+#endif
+  fprintf(stderr, " The new results are in %s\n", part_path);
+  return 0;
+}
+
+int publish_result_files(ResultFiles *files, const char *directory) {
+  int written = !ferror(files->runs) && !ferror(files->summary);
+
+  /* fclose writes what is still in the buffer, so it can fail too. */
+  if (!close_result_files(files) || !written) {
+    fprintf(stderr, "The results are incomplete; the previous results in %s were not replaced.\n", directory);
+    return 0;
+  }
+
+  /* Both are tried, so that each message names a file that still has to be moved. */
+  return publish_result_file(directory, RUNS_FILE) & publish_result_file(directory, SUMMARY_FILE);
 }
 
 /* Writes the path of a dataset file into path and creates its directory. */
@@ -196,15 +234,19 @@ int write_dataset_csv(const char *directory, const char *dataset, int n, const I
   return 1;
 }
 
-void close_result_files(ResultFiles *files) {
+int close_result_files(ResultFiles *files) {
+  int ok = 1;
+
   if (files->runs) {
-    fclose(files->runs);
+    ok &= fclose(files->runs) == 0;
     files->runs = NULL;
   }
   if (files->summary) {
-    fclose(files->summary);
+    ok &= fclose(files->summary) == 0;
     files->summary = NULL;
   }
+
+  return ok;
 }
 
 void write_result_headers(const ResultFiles *files) {

@@ -349,8 +349,8 @@ static int run_size(const BenchmarkConfig *config,
 }
 
 /*
- * Opening the result files erases the previous results, so first check that at
- * least one size runs and that the memory for each one can be allocated.
+ * Before measuring anything, check that at least one size runs and that the
+ * memory for each one can be allocated.
  */
 static int check_sizes(const BenchmarkConfig *config,
                        const int sizes[],
@@ -379,8 +379,7 @@ static int check_sizes(const BenchmarkConfig *config,
   return 1;
 }
 
-/* A dataset directory that cannot be used must not cost the previous results
- * and a whole run. */
+/* A dataset directory that cannot be used must not cost a whole run. */
 static int prepare_dataset_files(const BenchmarkConfig *config,
                                  const DatasetType datasets[],
                                  int dataset_count,
@@ -460,7 +459,8 @@ int run_experiments(const BenchmarkConfig *config) {
     }
   }
 
-  close_result_files(&files);
+  /* Also when a sort failed: its rows say INVALID, which is a result. */
+  ok &= publish_result_files(&files, RESULTS_DIRECTORY);
   if (!ok) {
     fprintf(stderr, "Experiments failed; see the errors above.\n");
     return 0;
