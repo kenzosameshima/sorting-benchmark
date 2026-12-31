@@ -29,6 +29,10 @@ class BenchmarkCliTest(unittest.TestCase):
             **options,
         )
 
+    def read_csv(self, name):
+        with open(self.tmp / "results" / name, newline="") as file:
+            return list(csv.DictReader(file))
+
     def test_seed_reproduces_dataset_whatever_else_runs(self):
         self.run_benchmark("--dataset", "zipf", "--sizes", "100", "--dump-dataset", "alone")
         self.run_benchmark("--dataset", "all", "--sizes", "50,100", "--dump-dataset", "mixed")
@@ -48,6 +52,16 @@ class BenchmarkCliTest(unittest.TestCase):
 
         self.assertEqual([row["rep"] for row in runs], ["1"] * len(summary) + ["2"] * len(summary))
         self.assertEqual({row["repetitions"] for row in summary}, {"2"})
+
+    def test_mode_robust_sets_its_own_repetitions_and_quadratic_limit(self):
+        args = ["--mode", "quick", "--mode", "robust", "--dataset", "random"]
+
+        self.run_benchmark(*args, "--sizes", "10")
+        self.assertEqual({row["repetitions"] for row in self.read_csv("summary.csv")}, {"30"})
+
+        # Above the limit of quick (5000), below that of robust (10000).
+        self.run_benchmark(*args, "--repetitions", "1", "--sizes", "5001")
+        self.assertEqual({row["status"] for row in self.read_csv("summary.csv")}, {"OK"})
 
     def test_results_mark_library_baselines(self):
         self.run_benchmark("--sizes", "10")
