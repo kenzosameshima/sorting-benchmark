@@ -56,7 +56,9 @@ endif()
 
 set(SB_SANITIZER_FLAGS "")
 if(SB_SANITIZE)
-  set(SB_SANITIZER_FLAGS -fsanitize=address,undefined -fstack-protector-strong)
+  # Without -fno-sanitize-recover UBSan only reports and the program still exits 0.
+  set(SB_SANITIZER_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all
+    -fstack-protector-strong)
 endif()
 
 # C flags recorded in the CSV "flags" column for a build type:
