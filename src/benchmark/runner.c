@@ -26,6 +26,7 @@
 #define BATCH_ELEMENTS 4096
 #define BATCH_SEED_MASK 0x9E3779B9U
 #define CLOCK_STEP_SAMPLES 1000
+#define RESULTS_DIRECTORY "results"
 
 /*
  * A short sort takes less than a few steps of the clock (100 ns on Windows), so
@@ -378,6 +379,25 @@ static int check_sizes(const BenchmarkConfig *config,
   return 1;
 }
 
+/* A dataset directory that cannot be used must not cost the previous results
+ * and a whole run. */
+static int prepare_dataset_files(const BenchmarkConfig *config,
+                                 const DatasetType datasets[],
+                                 int dataset_count,
+                                 const int sizes[],
+                                 int size_count) {
+  for (int d = 0; d < dataset_count; d++) {
+    for (int s = 0; s < size_count; s++) {
+      if (should_run_size(sizes[s], config->max_size) &&
+          !prepare_dataset_file(config->dump_dir, dataset_type_name(datasets[d]), sizes[s])) {
+        return 0;
+      }
+    }
+  }
+
+  return 1;
+}
+
 int run_experiments(const BenchmarkConfig *config) {
   static const int default_sizes[] = {100, 1000, 10000, 100000};
   static const DatasetType all_datasets[] = {
@@ -405,6 +425,7 @@ int run_experiments(const BenchmarkConfig *config) {
   double clock_step;
   ResultFiles files;
   int ok = 1;
+  int results_lost = 0;
 
   if (algorithm_count_size > (size_t)INT_MAX) {
     fprintf(stderr, "Algorithm count exceeds the supported limit.\n");
@@ -412,8 +433,12 @@ int run_experiments(const BenchmarkConfig *config) {
   }
   algorithm_count = (int)algorithm_count_size;
 
+  /* The results directory first: the dataset directory may be inside it. */
   if (!check_sizes(config, sizes, size_count, algorithm_count) ||
-      !open_result_files(&files, "results")) {
+      !ensure_output_directory(RESULTS_DIRECTORY) ||
+      (config->dump_dir &&
+       !prepare_dataset_files(config, datasets, dataset_count, sizes, size_count)) ||
+      !open_result_files(&files, RESULTS_DIRECTORY)) {
     return 0;
   }
 
@@ -421,8 +446,8 @@ int run_experiments(const BenchmarkConfig *config) {
   clock_step = measure_clock_step();
   write_result_headers(&files);
 
-  for (int d = 0; d < dataset_count; d++) {
-    for (int s = 0; s < size_count; s++) {
+  for (int d = 0; d < dataset_count && !results_lost; d++) {
+    for (int s = 0; s < size_count && !results_lost; s++) {
       int n = sizes[s];
 
       if (!should_run_size(n, config->max_size)) {
@@ -430,6 +455,8 @@ int run_experiments(const BenchmarkConfig *config) {
       }
 
       ok &= run_size(config, algorithms, algorithm_count, n, datasets[d], timestamp, clock_step, &files);
+      /* Do not measure what cannot be saved. */
+      results_lost = ferror(files.runs) || ferror(files.summary);
     }
   }
 

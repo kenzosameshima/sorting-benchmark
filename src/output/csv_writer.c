@@ -7,6 +7,7 @@
 
 #ifdef _WIN32
 #include <direct.h>
+#include <windows.h>
 #define MKDIR(path) _mkdir(path)
 #else
 #include <sys/stat.h>
@@ -18,12 +19,35 @@
 #define COMPILATION_FLAGS "unknown"
 #endif
 
-static int ensure_output_directory(const char *path) {
-  if (MKDIR(path) == 0 || errno == EEXIST) {
+static int is_directory(const char *path) {
+#ifdef _WIN32
+  /* Unlike _stat, this also takes a path that ends in a separator. */
+  DWORD attributes = GetFileAttributesA(path);
+
+  return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0U;
+#else
+  struct stat status;
+
+  return stat(path, &status) == 0 && S_ISDIR(status.st_mode);
+#endif
+}
+
+int ensure_output_directory(const char *path) {
+  int error;
+
+  if (MKDIR(path) == 0) {
     return 1;
   }
 
-  fprintf(stderr, "Failed to create output directory: %s\n", path);
+  error = errno;
+  if (error == EEXIST) {
+    if (is_directory(path)) {
+      return 1;
+    }
+    error = ENOTDIR;
+  }
+
+  fprintf(stderr, "Failed to create output directory: %s: %s\n", path, strerror(error));
   return 0;
 }
 
@@ -63,7 +87,7 @@ static FILE *open_result_file(const char *path, const char *mode) {
   FILE *file = fopen(path, mode);
 
   if (!file) {
-    fprintf(stderr, "Failed to open results file: %s\n", path);
+    fprintf(stderr, "Failed to open results file: %s: %s\n", path, strerror(errno));
   }
 
   return file;
@@ -130,24 +154,30 @@ int open_result_files(ResultFiles *files, const char *directory) {
   return 1;
 }
 
+/* Writes the path of a dataset file into path and creates its directory. */
+static int dataset_path(char path[], size_t size, const char *directory, const char *dataset, int n) {
+  return path_fits(snprintf(path, size, "%s/%s_%d.csv", directory, dataset, n), size, directory) &&
+         ensure_output_directory(directory);
+}
+
+int prepare_dataset_file(const char *directory, const char *dataset, int n) {
+  char path[256];
+
+  return dataset_path(path, sizeof(path), directory, dataset, n);
+}
+
 int write_dataset_csv(const char *directory, const char *dataset, int n, const Image images[]) {
   char path[256];
   FILE *file;
   int write_failed;
 
-  if (!path_fits(snprintf(path, sizeof(path), "%s/%s_%d.csv", directory, dataset, n),
-                 sizeof(path),
-                 directory)) {
-    return 0;
-  }
-
-  if (!ensure_output_directory(directory)) {
+  if (!dataset_path(path, sizeof(path), directory, dataset, n)) {
     return 0;
   }
 
   file = fopen(path, "w");
   if (!file) {
-    fprintf(stderr, "Failed to open dataset file: %s\n", path);
+    fprintf(stderr, "Failed to open dataset file: %s: %s\n", path, strerror(errno));
     return 0;
   }
 

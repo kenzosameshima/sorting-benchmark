@@ -12,8 +12,12 @@ typedef struct {
   FILE *summary;
 } ResultFiles;
 
+/* Succeeds if the directory exists afterwards; if not, reports why. */
+int ensure_output_directory(const char *path);
 int open_result_files(ResultFiles *files, const char *directory);
 void close_result_files(ResultFiles *files);
+/* Checks the path of a dataset file and creates its directory, but writes no file. */
+int prepare_dataset_file(const char *directory, const char *dataset, int n);
 int write_dataset_csv(const char *directory, const char *dataset, int n, const Image images[]);
 void write_result_headers(const ResultFiles *files);
 void write_run_row(FILE *file,
