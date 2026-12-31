@@ -38,7 +38,7 @@ void write_skipped_run_row(FILE *file,
                            const char *status);
 void write_summary_row(FILE *file,
                        const SortAlgorithm *algorithm,
-                       const AlgorithmResult *result,
+                       AlgorithmResult *result,
                        int n,
                        uint32_t seed,
                        const char *dataset_type,

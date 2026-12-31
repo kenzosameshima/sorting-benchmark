@@ -42,17 +42,20 @@ static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   Image *images = NULL;
   Image *original = NULL;
   Image *temp = NULL;
+  int *scratch = NULL;
   int ok;
 
   if (test_case->count > 0) {
     images = malloc((size_t)test_case->count * sizeof(Image));
     original = malloc((size_t)test_case->count * sizeof(Image));
     temp = malloc((size_t)test_case->count * sizeof(Image));
-    if (!images || !original || !temp) {
+    scratch = malloc((size_t)test_case->count * sizeof(int));
+    if (!images || !original || !temp || !scratch) {
       fprintf(stderr, "Failed to allocate test case.\n");
       free(images);
       free(original);
       free(temp);
+      free(scratch);
       return 0;
     }
 
@@ -61,7 +64,7 @@ static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   }
 
   sorter->sort(images, test_case->count, temp, &metrics);
-  ok = validate_sorted_images(original, images, test_case->count);
+  ok = validate_sorted_images(original, images, test_case->count, scratch);
 
   if (sorter->is_stable && ok) {
     ok = is_stable_for_equal_sizes(images, test_case->count);
@@ -74,6 +77,7 @@ static int run_case(const SortAlgorithm *sorter, const TestCase *test_case) {
   free(images);
   free(original);
   free(temp);
+  free(scratch);
   return ok;
 }
 
@@ -84,6 +88,7 @@ static int run_random_case(const SortAlgorithm *sorter) {
   Image images[128];
   Image original[128];
   Image temp[128];
+  int scratch[128];
   int ok;
 
   rng_seed(&rng, 12345U);
@@ -91,7 +96,7 @@ static int run_random_case(const SortAlgorithm *sorter) {
   memcpy(original, images, sizeof(images));
 
   sorter->sort(images, count, temp, &metrics);
-  ok = validate_sorted_images(original, images, count);
+  ok = validate_sorted_images(original, images, count, scratch);
 
   if (!ok) {
     fprintf(stderr, "Failure: %s in 'random'.\n", sorter->name);
@@ -106,8 +111,9 @@ static int test_validation_rejects_duplicate_ids(void) {
     {1, 2},
     {1, 3},
   };
+  int scratch[3];
 
-  return !has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])));
+  return !has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])), scratch);
 }
 
 static int test_validation_checks_keys(void) {
@@ -132,10 +138,11 @@ static int test_validation_checks_keys(void) {
     {0, 20},
     {2, 30},
   };
+  int scratch[3];
 
-  return validate_sorted_images(original, correct, 3) &&
-         !validate_sorted_images(original, changed_key, 3) &&
-         !validate_sorted_images(original, swapped_ids, 3);
+  return validate_sorted_images(original, correct, 3, scratch) &&
+         !validate_sorted_images(original, changed_key, 3, scratch) &&
+         !validate_sorted_images(original, swapped_ids, 3, scratch);
 }
 
 static int test_dataset_generation(void) {
@@ -152,11 +159,12 @@ static int test_dataset_generation(void) {
   };
   Rng rng;
   Image images[128];
+  int scratch[128];
 
   for (size_t i = 0; i < sizeof(datasets) / sizeof(datasets[0]); i++) {
     rng_seed(&rng, 9876U);
     generate_images(images, (int)(sizeof(images) / sizeof(images[0])), &rng, datasets[i]);
-    if (!has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])))) {
+    if (!has_valid_id_permutation(images, (int)(sizeof(images) / sizeof(images[0])), scratch)) {
       fprintf(stderr, "Failure: invalid dataset '%s'.\n", dataset_type_name(datasets[i]));
       return 0;
     }
@@ -238,14 +246,22 @@ static int almost_equal(double left, double right) {
 }
 
 static int test_statistics_module(void) {
-  const double times[] = {4.0, 1.0, 3.0, 2.0};
+  double times[] = {4.0, 1.0, 3.0, 2.0};
   TimeStats stats = calculate_time_stats(times, (int)(sizeof(times) / sizeof(times[0])));
+  /* Deviations from the mean 6: 3, -5, 6, -3, -1. Their squares add up to 80, and 80 / 5 = 4 * 4. */
+  double odd_times[] = {9.0, 1.0, 12.0, 3.0, 5.0};
+  TimeStats odd = calculate_time_stats(odd_times, (int)(sizeof(odd_times) / sizeof(odd_times[0])));
 
   return almost_equal(stats.mean, 2.5) &&
          almost_equal(stats.median, 2.5) &&
          almost_equal(stats.min, 1.0) &&
          almost_equal(stats.max, 4.0) &&
-         stats.stddev > 0.0;
+         stats.stddev > 0.0 &&
+         almost_equal(odd.mean, 6.0) &&
+         almost_equal(odd.median, 5.0) &&
+         almost_equal(odd.stddev, 4.0) &&
+         almost_equal(odd.min, 1.0) &&
+         almost_equal(odd.max, 12.0);
 }
 
 static int test_checked_malloc_array(void) {
@@ -563,19 +579,21 @@ static int measure_counters(const char *algorithm, DatasetType dataset, int size
   Image *images = malloc((size_t)size * sizeof(Image));
   Image *original = malloc((size_t)size * sizeof(Image));
   Image *temp = malloc((size_t)size * sizeof(Image));
+  int *scratch = malloc((size_t)size * sizeof(int));
   int ok = 0;
 
-  if (sorter && images && original && temp) {
+  if (sorter && images && original && temp && scratch) {
     rng_seed(&rng, GOLDEN_SEED);
     generate_images(images, size, &rng, dataset);
     memcpy(original, images, (size_t)size * sizeof(Image));
     sorter->sort(images, size, temp, metrics);
-    ok = validate_sorted_images(original, images, size);
+    ok = validate_sorted_images(original, images, size, scratch);
   }
 
   free(images);
   free(original);
   free(temp);
+  free(scratch);
   return ok;
 }
 

@@ -122,6 +122,7 @@ typedef struct {
   Image *base_dataset;
   Image *work_array;
   Image *temp_buffer;
+  int *validation_scratch;
   AlgorithmResult *results;
 } RunBuffers;
 
@@ -133,6 +134,7 @@ static void free_run_buffers(const RunBuffers *buffers, int algorithm_count) {
   free(buffers->base_dataset);
   free(buffers->work_array);
   free(buffers->temp_buffer);
+  free(buffers->validation_scratch);
 }
 
 static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n, int repetitions) {
@@ -141,6 +143,7 @@ static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n,
   buffers->base_dataset = checked_malloc_array(batch_elements, sizeof(Image));
   buffers->work_array = checked_malloc_array(batch_elements, sizeof(Image));
   buffers->temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
+  buffers->validation_scratch = checked_malloc_array((size_t)n, sizeof(int));
   buffers->results = checked_malloc_array((size_t)algorithm_count, sizeof(*buffers->results));
 
   if (buffers->results &&
@@ -150,7 +153,7 @@ static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n,
   }
 
   if (!buffers->base_dataset || !buffers->work_array || !buffers->temp_buffer ||
-      !buffers->results) {
+      !buffers->validation_scratch || !buffers->results) {
     fprintf(stderr, "Failed to allocate memory for benchmark (n=%d, repetitions=%d).\n", n, repetitions);
     free_run_buffers(buffers, algorithm_count);
     return 0;
@@ -171,11 +174,11 @@ static double time_batch(const SortAlgorithm *algorithm, Image inputs[], int n, 
   return (now_seconds() - start) / (double)batch_size;
 }
 
-static int validate_batch(const Image original[], const Image sorted[], int n, int batch_size) {
+static int validate_batch(const Image original[], const Image sorted[], int n, int batch_size, int scratch[]) {
   for (int i = 0; i < batch_size; i++) {
     size_t offset = (size_t)i * (size_t)n;
 
-    if (!validate_sorted_images(original + offset, sorted + offset, n)) {
+    if (!validate_sorted_images(original + offset, sorted + offset, n, scratch)) {
       return 0;
     }
   }
@@ -200,6 +203,7 @@ static int run_size(const BenchmarkConfig *config,
   Image *base_dataset;
   Image *work_array;
   Image *temp_buffer;
+  int *scratch;
   AlgorithmResult *results;
   Rng rng;
   Rng batch_rng;
@@ -211,6 +215,7 @@ static int run_size(const BenchmarkConfig *config,
   base_dataset = buffers.base_dataset;
   work_array = buffers.work_array;
   temp_buffer = buffers.temp_buffer;
+  scratch = buffers.validation_scratch;
   results = buffers.results;
 
   for (int a = 0; a < algorithm_count; a++) {
@@ -272,13 +277,13 @@ static int run_size(const BenchmarkConfig *config,
 
       memcpy(work_array, base_dataset, batch_bytes);
       elapsed = time_batch(&timed[a], work_array, n, batch_size, temp_buffer);
-      valid = validate_batch(base_dataset, work_array, n, batch_size);
+      valid = validate_batch(base_dataset, work_array, n, batch_size, scratch);
 
       /* Untimed second pass over the first input, only to count operations. */
       if (valid) {
         memcpy(work_array, base_dataset, (size_t)n * sizeof(Image));
         algorithms[a].sort(work_array, n, temp_buffer, &metrics);
-        valid = validate_sorted_images(base_dataset, work_array, n);
+        valid = validate_sorted_images(base_dataset, work_array, n, scratch);
       }
 
       if (!valid) {
