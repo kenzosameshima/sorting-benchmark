@@ -16,6 +16,7 @@ Only the Python standard library is required.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime as dt
 import json
 import ntpath
@@ -23,13 +24,15 @@ import os
 import platform
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 IS_WINDOWS = os.name == "nt"
@@ -80,7 +83,10 @@ DATASETS = (
 def run_capture(cmd: list[str], cwd: Path | None = None, timeout: float = 20.0) -> str | None:
     """Run a short command and return stripped stdout, or None on any failure."""
     try:
-        proc = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+        # UTF-8 and not the code page: git prints UTF-8 on Windows too.
+        proc = subprocess.run(
+            cmd, cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout, check=False
+        )
     except (OSError, subprocess.SubprocessError):
         return None
     if proc.returncode != 0:
@@ -88,8 +94,17 @@ def run_capture(cmd: list[str], cwd: Path | None = None, timeout: float = 20.0) 
     return proc.stdout.strip()
 
 
+def echo(text: str) -> None:
+    """Write to stdout; a character that it cannot show becomes "?" instead of ending the run."""
+    try:
+        sys.stdout.write(text)
+    except UnicodeEncodeError:
+        sys.stdout.write(text.encode(sys.stdout.encoding, "replace").decode(sys.stdout.encoding))
+
+
 def log(message: str) -> None:
-    print(f"[run_suite] {message}", flush=True)
+    echo(f"[run_suite] {message}\n")
+    sys.stdout.flush()
 
 
 def read_text(path: str) -> str | None:
@@ -390,7 +405,15 @@ def discard_stale_cache(build_dir: Path, compilers: dict[str, str]) -> None:
 
     When a compiler changes, CMake deletes its cache but restores only the variables that changed.
     Switching just the C++ compiler would silently reset the C compiler to CMake's default.
+    The cache of another project is left as it is, for CMake to report.
     """
+    source = cmake_cache_value(build_dir, "CMAKE_HOME_DIRECTORY")
+    try:
+        # samefile, because one directory has many spellings: case, separators, symlinks.
+        if source and not os.path.samefile(source, PROJECT_ROOT):
+            return
+    except OSError:  # that directory is not there, so it is not this one
+        return
 
     def location(compiler: str) -> str:
         directory, name = os.path.split(shutil.which(compiler) or compiler)
@@ -513,8 +536,9 @@ def choose_workload(args: argparse.Namespace) -> dict[str, Any]:
 
 
 RESULT_FILES = ("results/results.csv", "results/summary.csv")
-RUN_FILES = ("run.log", "run_info.json", "report.html")
-PREVIOUS = ".previous-run"  # where an earlier run waits until the new one has results
+RUN_FILES = ("run.log", "run_info.json", "run_info.json.part", "report.html")
+PREVIOUS = ".previous-run"  # the whole earlier run, while a new one is measured
+MOVING = ".moving-run"  # files on their way to or from PREVIOUS; the rest of that run is in run_dir
 
 
 def process_dirs(run_dir: Path) -> list[Path]:
@@ -532,43 +556,174 @@ def has_rows(run_dir: Path) -> bool:
     return False
 
 
+def has_results(run_dir: Path) -> bool:
+    """Whether a run is worth keeping: it has a result row or a report."""
+    return (run_dir / "report.html").is_file() or has_rows(run_dir)
+
+
 def holds_data(run_dir: Path) -> bool:
-    """Whether run_dir holds anything worth keeping: a result row, or a file this script does not write.
+    """Whether run_dir holds anything worth keeping: a result row, a report, or a file this script does not write.
 
     A run that failed at once leaves only a log, run_info.json and at most a header in the CSV files.
     """
     written = {run_dir / name for name in RUN_FILES}
     for directory in process_dirs(run_dir):
         written |= {directory, directory / "results", *(directory / name for name in RESULT_FILES)}
-    return any(path not in written for path in run_dir.rglob("*")) or has_rows(run_dir)
+    return any(path not in written for path in run_dir.rglob("*")) or has_results(run_dir)
+
+
+class MoveError(OSError):
+    """A file of a run could not be moved."""
+
+
+def swap_ctrl_c_handler(handler: Any) -> Any:
+    """Handle Ctrl+C with handler from now on and return the earlier one, or None if nothing was changed.
+
+    Only the main thread can do this, and a handler that Python did not install (None) cannot be put back.
+    """
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGINT) is None:
+        return None
+    return signal.signal(signal.SIGINT, handler)
+
+
+@contextlib.contextmanager
+def ctrl_c_held() -> Iterator[None]:
+    """Hold Ctrl+C back until the block is done, so that files are never left half moved.
+
+    An exception from it could strike between a move and the note of that move, or skip the cleanup.
+    """
+    pressed: list[int] = []
+    earlier = swap_ctrl_c_handler(lambda number, frame: pressed.append(number))
+    try:
+        yield
+    finally:
+        if earlier is not None:
+            swap_ctrl_c_handler(earlier)
+    if pressed:
+        signal.raise_signal(signal.SIGINT)  # now it reaches the earlier handler
 
 
 def move_run(source: Path, target: Path) -> None:
-    """Move the files that this script writes. Directories left empty are removed; other files stay."""
-    for directory in process_dirs(source):
-        for name in RESULT_FILES + (RUN_FILES if directory == source else ()):
-            if (directory / name).is_file():
-                destination = target / (directory / name).relative_to(source)
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                (directory / name).replace(destination)
-        for empty in (directory / "results", directory):
-            if empty != source and empty.is_dir() and not any(empty.iterdir()):
-                empty.rmdir()
+    """Move the files that this script writes. Directories left empty are removed; other files stay.
+
+    All or nothing: when a move fails, the moves already made are undone. A run split over two places
+    would later be taken for a complete one, and the rest of it deleted.
+    """
+    moved: list[tuple[Path, Path]] = []
+    made: list[Path] = []  # directories that did not exist before, parents first
+    try:
+        for directory in process_dirs(source):
+            for name in RESULT_FILES + (RUN_FILES if directory == source else ()):
+                if (directory / name).is_file():
+                    destination = target / (directory / name).relative_to(source)
+                    made += [d for d in reversed([destination.parent, *destination.parent.parents]) if not d.exists()]
+                    destination.parent.mkdir(parents=True, exist_ok=True)
+                    (directory / name).replace(destination)
+                    moved.append((directory / name, destination))
+            for empty in (directory / "results", directory):
+                if empty != source and empty.is_dir() and not any(empty.iterdir()):
+                    empty.rmdir()
+    except OSError as exc:
+        for original, destination in reversed(moved):
+            with contextlib.suppress(OSError):  # put back as many as possible
+                original.parent.mkdir(parents=True, exist_ok=True)
+                destination.replace(original)
+        for directory in reversed(made):
+            with contextlib.suppress(OSError):
+                directory.rmdir()
+        raise MoveError(str(exc)) from exc
 
 
-def set_previous_run_aside(run_dir: Path) -> None:
+def rename_run(source: Path, target: Path) -> None:
+    """Rename a directory that holds a whole run: the one step that makes it PREVIOUS, or ends that."""
+    try:
+        source.replace(target)
+    except OSError as exc:
+        raise MoveError(str(exc)) from exc
+
+
+def merge_back(run_dir: Path) -> None:
+    """Return the files in MOVING to run_dir, which holds the rest of the same run."""
+    moving = run_dir / MOVING
+    if moving.exists():
+        move_run(moving, run_dir)
+        shutil.rmtree(moving, ignore_errors=True)
+
+
+def delete_previous_run(run_dir: Path) -> None:
+    """Delete an earlier run that is not wanted any more; if that fails, only warn."""
+    try:
+        shutil.rmtree(run_dir / PREVIOUS)
+    except OSError as exc:
+        print(f"[run_suite] warning: could not delete the earlier run: {exc}", file=sys.stderr)
+
+
+def settle(run_dir: Path) -> bool:
+    """Make run_dir hold one run again after one that stopped early; True if the earlier run was put back.
+
+    A run writes run_info.json when it is complete. Beside that file, PREVIOUS is only a leftover,
+    perhaps half deleted, and must not be put back.
+    """
+    merge_back(run_dir)
     previous = run_dir / PREVIOUS
-    if previous.exists():  # an interrupted run: what it set aside is the last complete one
+    if not previous.exists():
+        return False
+    if not (run_dir / "run_info.json").exists() and has_results(previous):
         restore_previous_run(run_dir)
-    move_run(run_dir, previous)
+        return True
+    delete_previous_run(run_dir)
+    return False
 
 
+@ctrl_c_held()
+def set_previous_run_aside(run_dir: Path) -> None:
+    settle(run_dir)
+    moving = run_dir / MOVING
+    move_run(run_dir, moving)
+    if moving.exists():
+        try:
+            rename_run(moving, run_dir / PREVIOUS)
+        except MoveError:
+            merge_back(run_dir)
+            raise
+
+
+@ctrl_c_held()
 def restore_previous_run(run_dir: Path) -> None:
     """Put the earlier run back in place of whatever the new one wrote."""
     with tempfile.TemporaryDirectory(dir=run_dir) as discarded:
         move_run(run_dir, Path(discarded))
-    move_run(run_dir / PREVIOUS, run_dir)
-    shutil.rmtree(run_dir / PREVIOUS)
+    # The new files are gone, so from here on both places hold parts of one run.
+    rename_run(run_dir / PREVIOUS, run_dir / MOVING)
+    merge_back(run_dir)
+
+
+def keep_after_interrupt(run_dir: Path | None) -> str:
+    """Tidy up after Ctrl+C and say what was kept.
+
+    An earlier run with results wins over a partial new one: stopping a run must not cost a finished one.
+    """
+    if run_dir is None:
+        return "no results were changed"
+    if settle(run_dir):
+        return "the earlier run is kept"
+    return f"the results in {run_dir} are kept" if has_results(run_dir) else "there are no results to keep"
+
+
+def check_writable(directory: Path) -> None:
+    """Raise OSError if files cannot be written into directory; leave nothing behind."""
+    # lexists, because a link or junction that leads nowhere is there and must not be removed. Deepest first.
+    missing = [d for d in (directory, *directory.parents) if not os.path.lexists(d)]
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        # On Windows mkdir also accepts names, such as "NUL" or "x ", that no file can be written into.
+        probe = directory / f".write-test-{os.getpid()}"
+        probe.touch()
+        probe.unlink()
+    finally:
+        for made in missing:
+            with contextlib.suppress(OSError):
+                made.rmdir()
 
 
 def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
@@ -592,7 +747,31 @@ def run_dir_is_usable(run_dir: Path, force: bool) -> bool:
 
 
 def main() -> int:
+    if IS_WINDOWS:
+        # Or a cmake.exe or git.exe lying in the current directory runs instead of the installed one.
+        os.environ.setdefault("NoDefaultCurrentDirectoryInExePath", "1")
     args = parse_args()
+    args.run_dir = None  # set once an earlier run may have been set aside
+    try:
+        try:
+            return run_suite(args)
+        except KeyboardInterrupt:
+            # A second Ctrl+C must not cut the tidying short, nor end it in a traceback. Ignored until the exit.
+            swap_ctrl_c_handler(signal.SIG_IGN)
+            print(f"[run_suite] interrupted; {keep_after_interrupt(args.run_dir)}", file=sys.stderr)
+            return 130
+    except MoveError as exc:
+        left = next((d for d in (args.run_dir / MOVING, args.run_dir / PREVIOUS) if d.exists()), None)
+        where = ""
+        if left and not (args.run_dir / "run_info.json").exists():  # else it is a replaced run
+            where = f" The earlier run is still in {left}; the next run with --force puts it back."
+        print(
+            f"[run_suite] cannot move the files of the run (close what has them open): {exc}.{where}", file=sys.stderr
+        )
+        return 2
+
+
+def run_suite(args: argparse.Namespace) -> int:
     # Check everything that can be checked before spending time on the build.
     try:
         workload = choose_workload(args)
@@ -601,7 +780,13 @@ def main() -> int:
     except ValueError as exc:
         print(f"[run_suite] {exc}", file=sys.stderr)
         return 2
-    if args.label and not run_dir_is_usable(args.out / args.label, args.force):
+    try:
+        if args.label and not run_dir_is_usable(args.out / args.label, args.force):
+            return 2
+        # Without --label the directory is named after the compiler, so only --out can be checked here.
+        check_writable(args.out / args.label if args.label else args.out)
+    except OSError as exc:
+        print(f"[run_suite] cannot write results (check --out and --label): {exc}", file=sys.stderr)
         return 2
 
     build_dir = args.build_dir or PROJECT_ROOT / "build" / f"suite-{os_tag()}-{Path(args.cc or 'cc').stem}"
@@ -640,6 +825,7 @@ def main() -> int:
     if not run_dir_is_usable(run_dir, args.force):
         return 2
     run_dir.mkdir(parents=True, exist_ok=True)
+    args.run_dir = run_dir
     set_previous_run_aside(run_dir)
 
     bench_args = [
@@ -726,34 +912,52 @@ def main() -> int:
                     cwd.mkdir(exist_ok=True)
                     log(f"process {number} of {workload['processes']}")
                 proc = subprocess.Popen(
-                    command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, **popen_kwargs
+                    command,
+                    cwd=cwd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    encoding="utf-8",
+                    errors="replace",
+                    **popen_kwargs,
                 )
                 assert proc.stdout is not None
-                for line in proc.stdout:
-                    sys.stdout.write(line)
-                    log_file.write(line)
-                exit_code = proc.wait()
+                try:
+                    for line in proc.stdout:
+                        echo(line)
+                        log_file.write(line)
+                    exit_code = proc.wait()
+                except BaseException:
+                    proc.kill()  # or it keeps running, and writing into the run directory
+                    proc.wait()
+                    raise
+                finally:
+                    proc.stdout.close()
+                if exit_code == (0xC000013A if IS_WINDOWS else -signal.SIGINT):
+                    # Ctrl+C reaches the benchmark too, which can die before this process has noticed.
+                    swap_ctrl_c_handler(signal.SIG_IGN)  # its own may still be on the way
+                    raise KeyboardInterrupt
                 if exit_code != 0:
                     break
     finally:
         if affinity is not None:
             affinity.__exit__()
 
-    if exit_code != 0 and has_rows(run_dir / PREVIOUS) and not has_rows(run_dir):
+    if exit_code != 0 and has_results(run_dir / PREVIOUS) and not has_rows(run_dir):
         restore_previous_run(run_dir)
         print(f"[run_suite] benchmark exited with code {exit_code}; the earlier run is kept", file=sys.stderr)
         return exit_code
-    if (run_dir / PREVIOUS).exists():
-        shutil.rmtree(run_dir / PREVIOUS)
-
     info["priority"] = priority_note
     info["finished_at"] = dt.datetime.now().astimezone().isoformat(timespec="seconds")
     info["duration_seconds"] = round(time.perf_counter() - start, 3)
     info["exit_code"] = exit_code
     # Not Path.write_text: its newline parameter needs Python 3.10.
-    with (run_dir / "run_info.json").open("w", encoding="utf-8", newline="\n") as info_file:
+    part = run_dir / "run_info.json.part"
+    with part.open("w", encoding="utf-8", newline="\n") as info_file:
         info_file.write(json.dumps(info, indent=2) + "\n")
+    part.replace(run_dir / "run_info.json")  # its name says that the run is complete, so it appears whole
     log(f"wrote {run_dir / 'run_info.json'}")
+    if (run_dir / PREVIOUS).exists():
+        delete_previous_run(run_dir)  # only now: until here it is still what a stopped run goes back to
 
     if exit_code != 0:
         print(f"[run_suite] benchmark exited with code {exit_code}", file=sys.stderr)
