@@ -536,6 +536,7 @@ def choose_workload(args: argparse.Namespace) -> dict[str, Any]:
 
 
 RESULT_FILES = ("results/results.csv", "results/summary.csv")
+PART_FILES = tuple(f"{name}.part" for name in RESULT_FILES)  # what the benchmark writes until it ends
 RUN_FILES = ("run.log", "run_info.json", "run_info.json.part", "report.html")
 PREVIOUS = ".previous-run"  # the whole earlier run, while a new one is measured
 MOVING = ".moving-run"  # files on their way to or from PREVIOUS; the rest of that run is in run_dir
@@ -568,7 +569,7 @@ def holds_data(run_dir: Path) -> bool:
     """
     written = {run_dir / name for name in RUN_FILES}
     for directory in process_dirs(run_dir):
-        written |= {directory, directory / "results", *(directory / name for name in RESULT_FILES)}
+        written |= {directory, directory / "results", *(directory / name for name in RESULT_FILES + PART_FILES)}
     return any(path not in written for path in run_dir.rglob("*")) or has_results(run_dir)
 
 
@@ -613,7 +614,7 @@ def move_run(source: Path, target: Path) -> None:
     made: list[Path] = []  # directories that did not exist before, parents first
     try:
         for directory in process_dirs(source):
-            for name in RESULT_FILES + (RUN_FILES if directory == source else ()):
+            for name in RESULT_FILES + PART_FILES + (RUN_FILES if directory == source else ()):
                 if (directory / name).is_file():
                     destination = target / (directory / name).relative_to(source)
                     made += [d for d in reversed([destination.parent, *destination.parent.parents]) if not d.exists()]

@@ -911,6 +911,17 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.main("--label", "x", "--processes", "0"), 2)
         self.assertIn("--processes", self.stderr.getvalue())
 
+    def test_partial_file_of_a_benchmark_that_died_is_no_result(self) -> None:
+        self.benchmark_code = (
+            "import os; os.makedirs('results'); "
+            "open('results/results.csv.part', 'w').write('algorithm\\nnew\\n'); raise SystemExit(1)"
+        )
+        self.assertEqual(self.main("--label", "x", "--processes", "1"), 1)
+        self.assertEqual(self.main("--label", "x", "--processes", "1"), 1)  # needs no --force
+        self.benchmark_code = MEASURING
+        self.assertEqual(self.main("--label", "x", "--processes", "1"), 0)
+        self.assertEqual(set(snapshot(self.tmp / "runs" / "x")), {"results/results.csv", "run.log", "run_info.json"})
+
     def test_run_directory_without_results_is_reused(self) -> None:
         # What a run whose benchmark failed at once leaves behind.
         self.assertEqual(self.main("--label", "x"), 0)

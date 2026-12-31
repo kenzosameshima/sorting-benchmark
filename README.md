@@ -135,7 +135,7 @@ overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
 
 The default label is the OS, the compiler and the start time. With `--label NAME` the
 script refuses to write into a directory that already holds results or other files, unless
-`--force` is given. What a run that failed before measuring left behind can be reused.
+`--force` is given. What a run that left no finished results wrote there can be replaced.
 A forced run replaces the earlier one only once it has results of its own; if it is stopped
 with Ctrl+C, the earlier one is kept.
 
@@ -348,6 +348,9 @@ The benchmark generates:
 
 - results/results.csv: detailed per-run measurements
 - results/summary.csv: aggregated statistics per algorithm and size
+
+Both are written as `.part` files and replace the previous results only when the run
+ends, so a run that is stopped does not cost them.
 
 Detailed CSV header:
 
