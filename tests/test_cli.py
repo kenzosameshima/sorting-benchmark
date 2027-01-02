@@ -56,6 +56,39 @@ class BenchmarkCliTest(unittest.TestCase):
         self.assertEqual([row["rep"] for row in runs], ["1"] * len(summary) + ["2"] * len(summary))
         self.assertEqual({row["repetitions"] for row in summary}, {"2"})
 
+    def algorithm_orders(self, *args):
+        """The algorithms of each (dataset, size, repetition) in the order of their rows."""
+        self.assertEqual(self.run_benchmark(*args).returncode, 0)
+        orders = {}
+        for row in self.read_csv("results.csv"):
+            orders.setdefault((row["dataset_type"], row["size"], row["rep"]), []).append(row["algorithm"])
+        return orders
+
+    def test_algorithm_order_changes_between_repetitions_and_follows_the_seed(self):
+        args = ("--sizes", "10,20", "--dataset", "all", "--repetitions", "10")
+        orders = self.algorithm_orders(*args)
+        registered = [row["algorithm"] for row in self.read_csv("summary.csv")][:12]
+
+        for cell, order in orders.items():
+            self.assertEqual(sorted(order), sorted(registered), cell)
+        # 180 shuffles of 12 algorithms: a repeated one is as good as impossible.
+        self.assertEqual(len(set(map(tuple, orders.values()))), len(orders))
+        # No algorithm keeps a place, and none always runs after the same one.
+        for algorithm in registered:
+            places = [order.index(algorithm) for order in orders.values()]
+            self.assertEqual(set(places), set(range(len(registered))), algorithm)
+            before = {order[place - 1] for order, place in zip(orders.values(), places) if place > 0}
+            self.assertEqual(before, set(registered) - {algorithm})
+
+        self.assertEqual(self.algorithm_orders(*args), orders)
+        self.assertNotEqual(self.algorithm_orders(*args, "--seed", "43"), orders)
+
+    def test_algorithm_order_does_not_depend_on_what_else_runs(self):
+        alone = self.algorithm_orders("--sizes", "20", "--dataset", "zipf", "--repetitions", "3")
+        mixed = self.algorithm_orders("--sizes", "10,20", "--dataset", "all", "--repetitions", "3")
+
+        self.assertEqual({cell: mixed[cell] for cell in alone}, alone)
+
     def test_mode_robust_sets_its_own_repetitions_and_quadratic_limit(self):
         args = ["--mode", "quick", "--mode", "robust", "--dataset", "random"]
 
@@ -75,9 +108,11 @@ class BenchmarkCliTest(unittest.TestCase):
         for row in self.read_csv("results.csv"):
             runs.setdefault((row["algorithm"], row["size"], row["dataset_type"]), []).append(row)
         summary = self.read_csv("summary.csv")
-        self.assertEqual([(row["algorithm"], row["size"], row["dataset_type"]) for row in summary], list(runs))
+        cells = [(row["algorithm"], row["size"], row["dataset_type"]) for row in summary]
+        self.assertEqual(sorted(cells), sorted(runs))
 
-        for row, group in zip(summary, runs.values()):
+        for cell, row in zip(cells, summary):
+            group = runs[cell]
             if group[0]["status"] == "SKIPPED":
                 self.assertEqual((row["repetitions"], row["status"], row["time_mean"]), ("0", "SKIPPED", "NA"))
                 continue

@@ -216,9 +216,12 @@ Known limitations of the time measurements (also stated in the report):
   can still happen from n = 1000 for `insertion` on `sorted` data. It also warns when
   runs used different batch sizes: times for n < 1000 from earlier versions are not
   comparable with current ones.
-- Each (dataset, size) gets one untimed warm-up pass, but the algorithm order is
-  fixed. A first repetition that is still much slower than the rest is flagged as
-  *cold start*.
+- What an algorithm leaves in the caches and the branch predictor affects the next one.
+  Their order is therefore shuffled in every repetition, so that this does not always
+  favour or slow down the same ones. The order follows the seed: every process of a run
+  uses the same ones. Up to version 2.0.0 it was fixed.
+- Each (dataset, size) gets one untimed warm-up pass. A first repetition that is still
+  much slower than the rest is flagged as *cold start*.
 - Cross-OS time ratios mix OS, compiler and libc effects unless the compiler is the
   same. WSL2 runs inside a VM.
 
@@ -370,7 +373,7 @@ Notes:
   configured threshold.
 - For a given size and repetition, every algorithm receives a copy of the same
   inputs, and the counters describe the first one. The detailed CSV records `rep`, `seed`, and `dataset_type` to
-  make this pairing explicit.
+  make this pairing explicit. Its rows are in the order in which the algorithms ran.
 - `flags` holds the C flags of the build type in use, `CMAKE_C_FLAGS` included, joined by
   `_`. Quotes, backslashes and other special characters in them also become `_`,
   and each path becomes `PATH`, since it can hold the user name.
