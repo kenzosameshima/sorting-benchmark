@@ -365,8 +365,8 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.main("--label", "x", "--force"), 0)
         return self.read_info()
 
-    def read_info(self) -> dict:
-        return json.loads((self.tmp / "runs" / "x" / "run_info.json").read_text(encoding="utf-8"))
+    def read_info(self, label: str = "x") -> dict:
+        return json.loads((self.tmp / "runs" / label / "run_info.json").read_text(encoding="utf-8"))
 
     def test_run_info_is_written_with_lf_on_python_38(self) -> None:
         with mock.patch.object(Path, "write_text", write_text_py38):
@@ -1003,6 +1003,7 @@ class MainTests(unittest.TestCase):
             ("--repetitions", ("0", "-1", "2147483648", "x")),
             ("--skip-quadratic-after", ("-1", "2147483648", "")),
             ("--dataset", ("nope", "Random", "")),
+            ("--algorithms", ("nope", "Quick", "quick,", ",quick", "quick, heap", "quick,quick", "all", "")),
             (
                 "--sizes",
                 ("100,100", "100,0100", "0", "-5", "2147483648", "10, 20", "10,", ",10", "10;20", "")
@@ -1023,12 +1024,21 @@ class MainTests(unittest.TestCase):
         self.assertEqual(self.main("--label", "x", *options), 0)
         self.assertEqual(self.read_info()["benchmark_args"], options)
 
+    def test_chosen_algorithms_reach_the_benchmark(self) -> None:
+        self.assertEqual(self.main("--label", "x", "--algorithms", "radix,quick"), 0)
+        self.assertEqual(self.read_info()["benchmark_args"][-2:], ["--algorithms", "radix,quick"])
+
+        self.assertEqual(self.main("--label", "y"), 0)
+        self.assertNotIn("--algorithms", self.read_info("y")["benchmark_args"])
+
     def test_limits_match_the_benchmark_sources(self) -> None:
         source = Path(__file__).resolve().parents[1] / "src"
         generator = (source / "data" / "generator.c").read_text(encoding="utf-8")
         body = generator.split("dataset_type_name(DatasetType type) {", 1)[1].split("\n}", 1)[0]
         names = re.findall(r'return "(\w+)";', body)
         self.assertEqual(sorted(rs.DATASETS), sorted(set(names) - {"unknown"}))
+        registry = (source / "sorting" / "registry.c").read_text(encoding="utf-8")
+        self.assertEqual(list(rs.ALGORITHMS), re.findall(r'^    \{"(\w+)", ', registry, re.MULTILINE))
         self.assertIn(f"#define MAX_CUSTOM_SIZES {rs.MAX_SIZES}\n", (source / "main.c").read_text(encoding="utf-8"))
 
 

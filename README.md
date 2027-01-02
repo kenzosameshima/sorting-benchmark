@@ -10,7 +10,8 @@ reporting.
 - Algorithms included: bubble, selection, insertion, quick, quick_naive, merge,
   heap, radix, shell, plus the library
   baselines qsort (C), std_sort and std_stable_sort (C++).
-- Multiple input sizes, configurable with `--sizes`.
+- Multiple input sizes, configurable with `--sizes`, and a choice of algorithms with
+  `--algorithms`.
 - Dataset patterns: random, sorted, reversed, nearly_sorted, few_unique,
   organ_pipe, sawtooth, zipf, wide_range, or all.
 - `--mode quick|robust` presets: a fast random-only smoke run, or the full
@@ -122,7 +123,7 @@ python scripts/run_suite.py --profile quick --report
 Profiles: `smoke` (CI: 1 process, 5 reps), `quick` (sizes 100..10000, 5 processes of
 5 reps), `academic` (sizes 100..100000, 5 processes of 10 reps). Any option can be
 overridden (`--seed`, `--sizes`, `--processes`, `--repetitions`, `--dataset`,
-`--cc clang`, ...). Results go to `runs/<label>/`:
+`--algorithms`, `--cc clang`, ...). Results go to `runs/<label>/`:
 
 - `process-N/results/results.csv` and `summary.csv`: the output of each benchmark
   process, or directly `results/` when there is only one. Every process sorts the same
@@ -262,6 +263,8 @@ executable is `build\cmake-release\benchmark.exe`. Useful runs:
 
 - All dataset patterns over explicit sizes:
   `benchmark --seed 42 --repetitions 5 --sizes 100,1000,10000 --dataset all`
+- Only some algorithms: `benchmark --seed 42 --algorithms quick,std_sort`. They sort the
+  same inputs as in a run of all of them
 - Quick smoke run (`--mode quick`) or the full dataset x size matrix
   (`--mode robust`); flags passed after `--mode` override its defaults
 - One process of the academic profile:
@@ -275,6 +278,7 @@ Defaults of `benchmark` when run directly:
 | `--seed N` | current time | seed of the input data |
 | `--dataset TYPE` | `random` | dataset pattern, or `all` |
 | `--sizes A,B,C` | 100,1000,10000,100000 | input sizes, at most 32 |
+| `--algorithms A,B,C` | all | algorithms to run, by their names in the results |
 | `--repetitions N` | 30, 10 or 3 | by size: up to 1,000, up to 10,000, above |
 | `--skip-quadratic-after N` | 10000 | largest size for the quadratic algorithms |
 | `--max-size N` | no limit | leave out sizes above N |
@@ -421,9 +425,10 @@ directly only have the `compiler`, `flags` and `seed` columns of the CSV.
 Use `--seed` to repeat the same input sequence. Each dataset and size is seeded on
 its own, so an input does not depend on which other datasets or sizes run with it.
 The benchmark exits with a non-zero code if a run, validation or output file fails. It
-also does so, without touching `results/`, for an invalid argument or when `--max-size`
-excludes every size. The values of `--sizes` must differ and be separated by commas
-without spaces. `--help` lists all options.
+also does so, without touching `results/`, for an invalid argument, when `--max-size`
+excludes every size, or when `--skip-quadratic-after` excludes every chosen algorithm. The
+values of `--sizes` and of `--algorithms` must differ and be separated by commas without
+spaces. `--help` lists all options.
 
 - `build/cmake-release/benchmark --seed 12345`
 
@@ -448,9 +453,9 @@ Algorithms are registered once in `src/sorting/registry.c` through
   counters depend on the platform's libc/libstdc++
 
 Adding an algorithm requires one sorting implementation that updates its counters with
-`COUNT()`, one adapter entry in the registry, and one line in the list of renames in
-`include/sorting.h`, with no benchmark/test loop changes. The unit tests fail if the
-rename is missing.
+`COUNT()`, one adapter entry in the registry, one line in the list of renames in
+`include/sorting.h`, and its name in `ALGORITHMS` in `scripts/run_suite.py`, with no
+benchmark/test loop changes. The tests fail if the rename or the name is missing.
 
 ## Dataset Generation
 

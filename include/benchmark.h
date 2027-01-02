@@ -14,6 +14,7 @@ typedef struct {
   const int *sizes;
   int size_count;
   const char *dump_dir;  // if set, export the first repetition's dataset here
+  uint64_t algorithms;   // bit i selects algorithm i of the registry; 0 runs all
 } BenchmarkConfig;
 
 // Returns 0 if any run, validation or output file failed.

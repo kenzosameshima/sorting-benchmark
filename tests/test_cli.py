@@ -89,6 +89,53 @@ class BenchmarkCliTest(unittest.TestCase):
 
         self.assertEqual({cell: mixed[cell] for cell in alone}, alone)
 
+    def test_only_the_chosen_algorithms_run(self):
+        args = ("--sizes", "100,1000", "--dataset", "zipf", "--repetitions", "2")
+        columns = ("algorithm", "size", "rep", "comparisons", "swaps", "movements")
+        self.run_benchmark(*args)
+        everything = {tuple(row[name] for name in columns) for row in self.read_csv("results.csv")}
+
+        for option, chosen in (("radix,quick", {"quick", "radix"}), ("std_sort", {"std_sort"})):
+            with self.subTest(option=option):
+                result = self.run_benchmark(*args, "--algorithms", option)
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+                rows = {tuple(row[name] for name in columns) for row in self.read_csv("results.csv")}
+                # Their inputs and counters are those of a run of all algorithms.
+                self.assertEqual(rows, {row for row in everything if row[0] in chosen})
+                # In the order of the full list, whatever the order of the option.
+                summary = [row["algorithm"] for row in self.read_csv("summary.csv")]
+                self.assertEqual(summary, sorted(chosen) * 2)
+
+    def test_mode_keeps_the_chosen_algorithms(self):
+        for args in (["--mode", "quick", "--algorithms", "heap"], ["--algorithms", "heap", "--mode", "quick"]):
+            with self.subTest(args=args):
+                self.run_benchmark(*args, "--sizes", "10")
+                self.assertEqual({row["algorithm"] for row in self.read_csv("summary.csv")}, {"heap"})
+
+    def test_algorithms_that_are_all_skipped_fail_and_keep_previous_results(self):
+        self.run_benchmark("--sizes", "10")
+        before = self.result_files()
+        args = ("--algorithms", "bubble,quick_naive", "--skip-quadratic-after", "50")
+
+        result = self.run_benchmark(*args, "--sizes", "100,1000")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--skip-quadratic-after 50", result.stderr)
+        self.assertNotIn("Running", result.stdout)
+        self.assertEqual(self.result_files(), before)
+
+        # One size that runs is enough; the other is recorded as skipped.
+        self.assertEqual(self.run_benchmark(*args, "--sizes", "50,100").returncode, 0)
+        statuses = {(row["size"], row["status"]) for row in self.read_csv("summary.csv")}
+        self.assertEqual(statuses, {("50", "OK"), ("100", "SKIPPED")})
+
+    def test_help_lists_every_algorithm(self):
+        self.run_benchmark("--sizes", "10")
+        names = [row["algorithm"] for row in self.read_csv("summary.csv")]
+
+        self.assertIn("Algorithms: " + " ".join(names) + "\n", self.run_benchmark("--help").stdout)
+
     def test_mode_robust_sets_its_own_repetitions_and_quadratic_limit(self):
         args = ["--mode", "quick", "--mode", "robust", "--dataset", "random"]
 
@@ -376,6 +423,7 @@ class BenchmarkCliTest(unittest.TestCase):
             "--dataset",
             "--dump-dataset",
             "--sizes",
+            "--algorithms",
         ):
             with self.subTest(argument=argument):
                 self.assert_rejected([argument], "Missing value", argument)
@@ -439,6 +487,26 @@ class BenchmarkCliTest(unittest.TestCase):
     def test_repeated_size_is_rejected(self):
         self.assert_rejected(["--sizes", "50,50"], "--sizes: '50,50'", "50 is repeated")
         self.assert_rejected(["--sizes", "10,20,010"], "--sizes: '10,20,010'", "10 is repeated")
+
+    def test_unusable_algorithm_lists_are_rejected(self):
+        for value, unknown in (
+            ("bogosort", "bogosort"),
+            ("quick,bogosort,heap", "bogosort"),
+            ("Quick", "Quick"),
+            ("quic", "quic"),
+            ("quick_", "quick_"),
+            ("quick, heap", " heap"),
+            ("all", "all"),
+            ("", ""),
+            ("quick,", ""),
+            (",quick", ""),
+            ("quick,,heap", ""),
+        ):
+            with self.subTest(value=value):
+                self.assert_rejected(
+                    ["--algorithms", value], f"--algorithms: '{value}'", f"unknown algorithm '{unknown}'"
+                )
+        self.assert_rejected(["--algorithms", "heap,quick,heap"], "--algorithms: 'heap,quick,heap'", "heap is repeated")
 
     # 241 characters of path text for a directory named "dumps": with "/random_10.csv" it
     # fills the 256-byte buffer, with "/reversed_10.csv" it does not fit.
