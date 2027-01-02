@@ -7,8 +7,10 @@
 #include <limits.h>
 
 #include "benchmark.h"
+#include "sort_algorithm.h"
 
 #define MAX_CUSTOM_SIZES 32
+#define MAX_ALGORITHMS 64 /* bits of BenchmarkConfig.algorithms */
 #define DEFAULT_SKIP_QUADRATIC_AFTER 10000
 
 /*
@@ -51,16 +53,24 @@ static int parse_int_arg(const char *value, int *out) {
 }
 
 static void print_usage(FILE *stream, const char *program) {
+  size_t algorithm_count;
+  const SortAlgorithm *algorithms = get_sort_algorithms(&algorithm_count);
+
   fprintf(stream,
           "Usage: %s [--mode quick|robust] [--seed NUMBER] [--repetitions N] "
           "[--max-size N] [--skip-quadratic-after N] [--dataset TYPE] "
-          "[--sizes A,B,C] [--dump-dataset DIR] [--help]\n"
+          "[--sizes A,B,C] [--algorithms A,B,C] [--dump-dataset DIR] [--help]\n"
           "Datasets:",
           program);
   for (int i = DATASET_RANDOM; i <= DATASET_ALL; i++) {
     fprintf(stream, " %s", dataset_type_name((DatasetType)i));
   }
+  fputs("\nAlgorithms:", stream);
+  for (size_t i = 0; i < algorithm_count; i++) {
+    fprintf(stream, " %s", algorithms[i].name);
+  }
   fputs("\n"
+        "--algorithms A,B,C: run only these (default: all).\n"
         "--dump-dataset DIR: write each dataset's first repetition to "
         "DIR/<dataset>_<n>.csv (id,size).\n"
         "--mode quick: random dataset only, small sizes, fast smoke run.\n"
@@ -126,6 +136,49 @@ static int find_repeated_size(const int sizes[], int size_count) {
   return 0;
 }
 
+/* On failure, *name and *length are the part of value to blame, and *repeated says why. */
+static int parse_algorithms_arg(const char *value,
+                                uint64_t *selected,
+                                const char **name,
+                                int *length,
+                                int *repeated) {
+  size_t count;
+  const SortAlgorithm *algorithms = get_sort_algorithms(&count);
+  const char *current = value;
+  uint64_t parsed = 0U;
+
+  for (;;) {
+    size_t current_length = strcspn(current, ",");
+    size_t i = 0U;
+
+    while (i < count && i < MAX_ALGORITHMS &&
+           (strlen(algorithms[i].name) != current_length ||
+            strncmp(algorithms[i].name, current, current_length) != 0)) {
+      i++;
+    }
+
+    *name = current;
+    *length = (int)current_length;
+    *repeated = 0;
+    if (i >= count || i >= MAX_ALGORITHMS) {
+      return 0;
+    }
+    if ((parsed & (UINT64_C(1) << i)) != 0U) {
+      *repeated = 1;
+      return 0;
+    }
+    parsed |= UINT64_C(1) << i;
+
+    if (current[current_length] == '\0') {
+      break;
+    }
+    current += current_length + 1U;
+  }
+
+  *selected = parsed;
+  return 1;
+}
+
 int main(int argc, char *argv[]) {
   int custom_sizes[MAX_CUSTOM_SIZES];
   int custom_size_count = 0;
@@ -138,6 +191,7 @@ int main(int argc, char *argv[]) {
     NULL,
     0,
     NULL,
+    0U,
   };
 
   for (int i = 1; i < argc; i++) {
@@ -202,6 +256,26 @@ int main(int argc, char *argv[]) {
         return reject_value(argv[0], argv[i], value);
       }
       config.dump_dir = value;
+      i++;
+    } else if (strcmp(argv[i], "--algorithms") == 0) {
+      const char *name;
+      int length;
+      int repeated;
+
+      if (!value) {
+        return reject_value(argv[0], argv[i], value);
+      }
+      if (!parse_algorithms_arg(value, &config.algorithms, &name, &length, &repeated)) {
+        fprintf(stderr,
+                repeated ? "Invalid value for %s: '%s' (%.*s is repeated)\n" :
+                           "Invalid value for %s: '%s' (unknown algorithm '%.*s')\n",
+                argv[i],
+                value,
+                length,
+                name);
+        print_usage(stderr, argv[0]);
+        return EXIT_FAILURE;
+      }
       i++;
     } else if (strcmp(argv[i], "--sizes") == 0) {
       if (!parse_sizes_arg(value, custom_sizes, &custom_size_count)) {

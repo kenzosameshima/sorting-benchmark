@@ -211,13 +211,13 @@ static void shuffle_order(int order[], int count, Rng *rng) {
 
 static int run_size(const BenchmarkConfig *config,
                     const SortAlgorithm algorithms[],
+                    const SortAlgorithm timed[],
                     int algorithm_count,
                     int n,
                     DatasetType dataset_type,
                     const char *timestamp,
                     double clock_step,
                     const ResultFiles *files) {
-  const SortAlgorithm *timed = get_uncounted_sort_algorithms(NULL);
   int repetitions = get_repetitions(config, n);
   int batch_size = get_batch_size(n);
   size_t batch_bytes = (size_t)batch_size * (size_t)n * sizeof(Image);
@@ -381,14 +381,21 @@ static int run_size(const BenchmarkConfig *config,
 }
 
 /*
- * Before measuring anything, check that at least one size runs and that the
- * memory for each one can be allocated.
+ * Before measuring anything, check that at least one algorithm runs in at least
+ * one size and that the memory for each size can be allocated.
  */
 static int check_sizes(const BenchmarkConfig *config,
                        const int sizes[],
                        int size_count,
+                       const SortAlgorithm algorithms[],
                        int algorithm_count) {
+  int all_quadratic = 1;
   int runnable = 0;
+  int measured = 0;
+
+  for (int a = 0; a < algorithm_count; a++) {
+    all_quadratic &= algorithms[a].is_quadratic;
+  }
 
   for (int s = 0; s < size_count; s++) {
     RunBuffers buffers;
@@ -401,10 +408,18 @@ static int check_sizes(const BenchmarkConfig *config,
     }
     free_run_buffers(&buffers, algorithm_count);
     runnable++;
+    measured += !all_quadratic || sizes[s] <= config->skip_quadratic_after;
   }
 
   if (runnable == 0) {
     fprintf(stderr, "No size to run: every size is above --max-size %d.\n", config->max_size);
+    return 0;
+  }
+  if (measured == 0) {
+    fprintf(stderr,
+            "Nothing to measure: the chosen algorithms are quadratic and every size is above "
+            "--skip-quadratic-after %d.\n",
+            config->skip_quadratic_after);
     return 0;
   }
 
@@ -429,7 +444,27 @@ static int prepare_dataset_files(const BenchmarkConfig *config,
   return 1;
 }
 
-int run_experiments(const BenchmarkConfig *config) {
+/* Copies the algorithms that the configuration selects, in registry order, and returns their number. */
+static int select_algorithms(const BenchmarkConfig *config,
+                             const SortAlgorithm all[],
+                             size_t count,
+                             SortAlgorithm selected[]) {
+  int selected_count = 0;
+
+  for (size_t i = 0; i < count; i++) {
+    if (config->algorithms == 0U || (i < 64U && (config->algorithms >> i & 1U) != 0U)) {
+      selected[selected_count] = all[i];
+      selected_count++;
+    }
+  }
+
+  return selected_count;
+}
+
+static int run_algorithms(const BenchmarkConfig *config,
+                          const SortAlgorithm algorithms[],
+                          const SortAlgorithm timed[],
+                          int algorithm_count) {
   static const int default_sizes[] = {100, 1000, 10000, 100000};
   static const DatasetType all_datasets[] = {
     DATASET_RANDOM,
@@ -449,23 +484,14 @@ int run_experiments(const BenchmarkConfig *config) {
   const DatasetType *datasets = config->dataset_type == DATASET_ALL ? all_datasets :
                                                                       &config->dataset_type;
   int dataset_count = config->dataset_type == DATASET_ALL ? all_dataset_count : 1;
-  size_t algorithm_count_size = 0U;
-  const SortAlgorithm *algorithms = get_sort_algorithms(&algorithm_count_size);
-  int algorithm_count;
   char timestamp[32];
   double clock_step;
   ResultFiles files;
   int ok = 1;
   int results_lost = 0;
 
-  if (algorithm_count_size > (size_t)INT_MAX) {
-    fprintf(stderr, "Algorithm count exceeds the supported limit.\n");
-    return 0;
-  }
-  algorithm_count = (int)algorithm_count_size;
-
   /* The results directory first: the dataset directory may be inside it. */
-  if (!check_sizes(config, sizes, size_count, algorithm_count) ||
+  if (!check_sizes(config, sizes, size_count, algorithms, algorithm_count) ||
       !ensure_output_directory(RESULTS_DIRECTORY) ||
       (config->dump_dir &&
        !prepare_dataset_files(config, datasets, dataset_count, sizes, size_count)) ||
@@ -485,7 +511,7 @@ int run_experiments(const BenchmarkConfig *config) {
         continue;
       }
 
-      ok &= run_size(config, algorithms, algorithm_count, n, datasets[d], timestamp, clock_step, &files);
+      ok &= run_size(config, algorithms, timed, algorithm_count, n, datasets[d], timestamp, clock_step, &files);
       /* Do not measure what cannot be saved. */
       results_lost = ferror(files.runs) || ferror(files.summary);
     }
@@ -500,4 +526,33 @@ int run_experiments(const BenchmarkConfig *config) {
 
   printf("Experiments finished. Results saved to results/results.csv and results/summary.csv\n");
   return 1;
+}
+
+int run_experiments(const BenchmarkConfig *config) {
+  size_t count = 0U;
+  const SortAlgorithm *all = get_sort_algorithms(&count);
+  const SortAlgorithm *all_timed = get_uncounted_sort_algorithms(NULL);
+  SortAlgorithm *algorithms;
+  SortAlgorithm *timed;
+  int ok = 0;
+
+  if (count > (size_t)INT_MAX) {
+    fprintf(stderr, "Algorithm count exceeds the supported limit.\n");
+    return 0;
+  }
+
+  algorithms = checked_malloc_array(count, sizeof(*algorithms));
+  timed = checked_malloc_array(count, sizeof(*timed));
+  if (!algorithms || !timed) {
+    fprintf(stderr, "Failed to allocate memory for the algorithm list.\n");
+  } else {
+    int selected = select_algorithms(config, all, count, algorithms);
+
+    (void)select_algorithms(config, all_timed, count, timed);
+    ok = run_algorithms(config, algorithms, timed, selected);
+  }
+
+  free(algorithms);
+  free(timed);
+  return ok;
 }

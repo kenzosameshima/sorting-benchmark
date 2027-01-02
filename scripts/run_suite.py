@@ -59,7 +59,7 @@ PROFILES: dict[str, dict[str, Any]] = {
     },
 }
 
-# What the benchmark accepts (src/main.c, src/data/generator.c); a test compares the two.
+# What the benchmark accepts (src/main.c, src/data/generator.c, src/sorting/registry.c); a test compares them.
 INT_MAX = 2**31 - 1
 UINT32_MAX = 2**32 - 1
 MAX_SIZES = 32
@@ -74,6 +74,20 @@ DATASETS = (
     "zipf",
     "wide_range",
     "all",
+)
+ALGORITHMS = (
+    "bubble",
+    "selection",
+    "insertion",
+    "quick",
+    "quick_naive",
+    "merge",
+    "heap",
+    "radix",
+    "shell",
+    "qsort",
+    "std_sort",
+    "std_stable_sort",
 )
 
 
@@ -481,6 +495,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--repetitions", help="repetitions in each process")
     p.add_argument("--sizes", help="comma-separated sizes (overrides profile)")
     p.add_argument("--dataset", help="dataset type: " + ", ".join(DATASETS))
+    p.add_argument("--algorithms", help="comma-separated algorithms (default: all): " + ", ".join(ALGORITHMS))
     p.add_argument("--skip-quadratic-after", dest="skip_quadratic_after")
     p.add_argument("--label", help="run directory name under --out (default: OS, compiler and time)")
     p.add_argument("--force", action="store_true", help="write into the run directory even if it already holds a run")
@@ -514,6 +529,15 @@ def check_sizes(text: str) -> None:
         raise ValueError(f"--sizes must all differ, but {repeated} is repeated")
 
 
+def check_algorithms(text: str) -> None:
+    names = text.split(",")
+    for name in names:
+        if name not in ALGORITHMS:
+            raise ValueError(f"--algorithms takes names from {', '.join(ALGORITHMS)}, not {name!r}")
+        if names.count(name) > 1:
+            raise ValueError(f"--algorithms must all differ, but {name} is repeated")
+
+
 def choose_workload(args: argparse.Namespace) -> dict[str, Any]:
     """The seed and the profile with the options that override it; raises ValueError for an unusable option."""
     workload = {"seed": parse_number("--seed", args.seed, 0, UINT32_MAX), **PROFILES[args.profile]}
@@ -530,6 +554,9 @@ def choose_workload(args: argparse.Namespace) -> dict[str, Any]:
         if args.dataset not in DATASETS:
             raise ValueError(f"--dataset must be one of {', '.join(DATASETS)}, not {args.dataset!r}")
         workload["dataset"] = args.dataset
+    if args.algorithms is not None:
+        check_algorithms(args.algorithms)
+        workload["algorithms"] = args.algorithms
     if args.skip_quadratic_after is not None:
         workload["skip_quadratic_after"] = parse_number("--skip-quadratic-after", args.skip_quadratic_after, 0, INT_MAX)
     return workload
@@ -841,6 +868,8 @@ def run_suite(args: argparse.Namespace) -> int:
         "--skip-quadratic-after",
         str(workload["skip_quadratic_after"]),
     ]
+    if "algorithms" in workload:
+        bench_args += ["--algorithms", workload["algorithms"]]
 
     info: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
