@@ -25,6 +25,10 @@
 #define BATCH_MAX_SIZE 1000
 #define BATCH_ELEMENTS 4096
 #define BATCH_SEED_MASK 0x9E3779B9U
+#define ORDER_SEED_MASK 0x6A09E667U
+/* Odd multipliers that spread small numbers over all 32 bits. */
+#define ORDER_SIZE_FACTOR 0x85EBCA6BU
+#define ORDER_DATASET_FACTOR 0xC2B2AE35U
 #define CLOCK_STEP_SAMPLES 1000
 #define RESULTS_DIRECTORY "results"
 
@@ -124,6 +128,7 @@ typedef struct {
   Image *work_array;
   Image *temp_buffer;
   int *validation_scratch;
+  int *order;
   AlgorithmResult *results;
 } RunBuffers;
 
@@ -136,6 +141,7 @@ static void free_run_buffers(const RunBuffers *buffers, int algorithm_count) {
   free(buffers->work_array);
   free(buffers->temp_buffer);
   free(buffers->validation_scratch);
+  free(buffers->order);
 }
 
 static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n, int repetitions) {
@@ -145,6 +151,7 @@ static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n,
   buffers->work_array = checked_malloc_array(batch_elements, sizeof(Image));
   buffers->temp_buffer = checked_malloc_array((size_t)n, sizeof(Image));
   buffers->validation_scratch = checked_malloc_array((size_t)n, sizeof(int));
+  buffers->order = checked_malloc_array((size_t)algorithm_count, sizeof(int));
   buffers->results = checked_malloc_array((size_t)algorithm_count, sizeof(*buffers->results));
 
   if (buffers->results &&
@@ -154,7 +161,7 @@ static int allocate_run_buffers(RunBuffers *buffers, int algorithm_count, int n,
   }
 
   if (!buffers->base_dataset || !buffers->work_array || !buffers->temp_buffer ||
-      !buffers->validation_scratch || !buffers->results) {
+      !buffers->validation_scratch || !buffers->order || !buffers->results) {
     fprintf(stderr, "Failed to allocate memory for benchmark (n=%d, repetitions=%d).\n", n, repetitions);
     free_run_buffers(buffers, algorithm_count);
     return 0;
@@ -187,6 +194,21 @@ static int validate_batch(const Image original[], const Image sorted[], int n, i
   return 1;
 }
 
+/*
+ * With a fixed order every algorithm would always run after the same one, and
+ * what that one leaves in the caches and the branch predictor would bias its
+ * times in the same direction in every repetition.
+ */
+static void shuffle_order(int order[], int count, Rng *rng) {
+  for (int i = 1; i < count; i++) {
+    int j = rng_range(rng, 0, i);
+    int swapped = order[i];
+
+    order[i] = order[j];
+    order[j] = swapped;
+  }
+}
+
 static int run_size(const BenchmarkConfig *config,
                     const SortAlgorithm algorithms[],
                     int algorithm_count,
@@ -205,9 +227,11 @@ static int run_size(const BenchmarkConfig *config,
   Image *work_array;
   Image *temp_buffer;
   int *scratch;
+  int *order;
   AlgorithmResult *results;
   Rng rng;
   Rng batch_rng;
+  Rng order_rng;
   int ok = 1;
 
   if (!allocate_run_buffers(&buffers, algorithm_count, n, repetitions)) {
@@ -217,9 +241,11 @@ static int run_size(const BenchmarkConfig *config,
   work_array = buffers.work_array;
   temp_buffer = buffers.temp_buffer;
   scratch = buffers.validation_scratch;
+  order = buffers.order;
   results = buffers.results;
 
   for (int a = 0; a < algorithm_count; a++) {
+    order[a] = a;
     if (algorithms[a].is_quadratic && n > config->skip_quadratic_after) {
       results[a].skipped = 1;
     }
@@ -236,6 +262,10 @@ static int run_size(const BenchmarkConfig *config,
   /* The other inputs of a batch have their own sequence, so the first one of
    * each repetition, which is dumped and counted, does not depend on them. */
   rng_seed(&batch_rng, config->seed ^ BATCH_SEED_MASK);
+  /* So does the order of the algorithms, which also differs between datasets and sizes. */
+  rng_seed(&order_rng,
+           (config->seed ^ ORDER_SEED_MASK) + (uint32_t)n * ORDER_SIZE_FACTOR +
+             (uint32_t)dataset_type * ORDER_DATASET_FACTOR);
 
   for (int rep = 0; rep < repetitions; rep++) {
     /* All inputs of a batch differ: the branch predictor would learn a repeated
@@ -259,7 +289,9 @@ static int run_size(const BenchmarkConfig *config,
       }
     }
 
-    for (int a = 0; a < algorithm_count; a++) {
+    shuffle_order(order, algorithm_count, &order_rng);
+    for (int position = 0; position < algorithm_count; position++) {
+      int a = order[position];
       Metrics metrics;
       double elapsed;
       int valid;
